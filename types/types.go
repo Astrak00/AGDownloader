@@ -40,6 +40,17 @@ type Course struct {
 // Define a named type for a slice of Course
 type Courses []Course
 
+func (cl Courses) SortByName() {
+	// Simple bubble sort for demonstration (not efficient for large lists)
+	for i := 0; i < len(cl)-1; i++ {
+		for j := 0; j < len(cl)-i-1; j++ {
+			if cl[j].Name > cl[j+1].Name {
+				cl[j], cl[j+1] = cl[j+1], cl[j]
+			}
+		}
+	}
+}
+
 // Map the courses to obtain a []string with the names of the courses
 func (c Courses) GetCoursesName() []string {
 	coursesNames := make([]string, len(c))

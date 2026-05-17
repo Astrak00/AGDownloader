@@ -114,7 +114,7 @@ func main() {
 	filesStoreChan := make(chan types.FileStore, len(courses)*100)
 	errChan := make(chan error, len(courses))
 
-	// List all the resources to downloaded and send them to the channel
+	// List internally all the resources to downloaded and send them to the channel
 	files.ListAllResources(coursesList, arguments.UserToken, arguments.DirPath, &includeMap, &excludeMap, errChan, filesStoreChan, errLogger)
 
 	close(errChan)

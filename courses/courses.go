@@ -63,7 +63,6 @@ func GetCoursesByTimeline(token string, language int) (types.Courses, error) {
 		types.Webservice,
 		token,
 	)
-	fmt.Println("aaaa" + url)
 
 	jsonData := types.GetJson(url)
 
@@ -209,6 +208,10 @@ func extractCourseNameFromFullDisplay(fullDisplay string, lang int) string {
 
 // SelectCoursesInteractive is the entry point for prompting the user:
 func SelectCoursesInteractive(language int, selectedCourses []string, courses types.Courses) []types.Course {
+
+	// Sort the courses by name
+	courses.SortByName()
+
 	if len(selectedCourses) != 0 && selectedCourses[0] == "all" {
 		return courses
 	} else if len(selectedCourses) == 0 {
