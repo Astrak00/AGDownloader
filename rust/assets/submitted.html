@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Selected Courses</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+      }
+
+      body {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 20px;
+        background-color: #f5f5f5;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        text-align: center;
+      }
+
+      .confirmation-card {
+        background-color: white;
+        border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+        padding: 40px;
+        width: 100%;
+        max-width: 500px;
+        margin-bottom: 30px;
+        border-top: 5px solid #2563eb;
+      }
+
+      h1 {
+        color: #333;
+        margin-top: 0;
+        margin-bottom: 20px;
+        font-size: 28px;
+      }
+
+      .icon-container {
+        margin: 20px 0;
+      }
+
+      .checkmark-circle {
+        width: 80px;
+        height: 80px;
+        border-radius: 50%;
+        background-color: #eff6ff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto;
+      }
+
+      .checkmark {
+        color: #2563eb;
+        font-size: 40px;
+      }
+
+      p {
+        color: #666;
+        font-size: 16px;
+        line-height: 1.6;
+        margin-bottom: 30px;
+      }
+
+      .message {
+        margin-bottom: 30px;
+      }
+
+      .close-button {
+        display: inline-block;
+        padding: 12px 24px;
+        background-color: #2563eb;
+        color: white;
+        border: none;
+        border-radius: 6px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.2s ease;
+        text-decoration: none;
+      }
+
+      .close-button:hover {
+        background-color: #1d4ed8;
+      }
+
+      .countdown {
+        font-size: 14px;
+        color: #888;
+        margin-top: 20px;
+      }
+
+      @media (max-width: 600px) {
+        .confirmation-card {
+          padding: 30px 20px;
+        }
+      }
+    </style>
+    <script type="text/javascript">
+      window.onload = function () {
+        // Attempt to close the current tab
+        try {
+          window.open("", "_self", "");
+          window.close();
+        } catch (e) {
+          console.log("Could not automatically close the window:", e);
+        }
+
+        // Countdown timer as fallback
+        let seconds = 5;
+        const countdownElement = document.getElementById("countdown");
+
+        const interval = setInterval(function () {
+          seconds--;
+          countdownElement.textContent = seconds;
+
+          if (seconds <= 0) {
+            clearInterval(interval);
+            countdownElement.parentElement.textContent =
+              "Please close this tab manually.";
+          }
+        }, 1000);
+      };
+
+      function closeTab() {
+        window.close();
+      }
+    </script>
+  </head>
+  <body>
+    <div class="confirmation-card">
+      <h1>Courses Selected Successfully</h1>
+
+      <div class="icon-container">
+        <div class="checkmark-circle">
+          <span class="checkmark">✓</span>
+        </div>
+      </div>
+
+      <div class="message">
+        <p>
+          Your course selection has been submitted successfully. Please close
+          this tab.
+        </p>
+      </div>
+
+      <div class="countdown">
+        Closing in <span id="countdown">5</span> seconds...
+      </div>
+    </div>
+  </body>
+</html>

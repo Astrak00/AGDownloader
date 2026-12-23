@@ -1,0 +1,33 @@
+</div>
+        <button type="submit" value="Submit" class="submit-button">Submit</button>
+    </form>
+
+     <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const courseOptions = document.querySelectorAll('.course-option');
+            const selectAllButton = document.getElementById('select-all');
+
+            courseOptions.forEach(option => {
+                option.addEventListener('click', function(event) {
+                    const checkbox = this.querySelector('input[type="checkbox"]');
+                    checkbox.checked = !checkbox.checked;
+                    this.classList.toggle('selected', checkbox.checked);
+                    event.preventDefault();
+                });
+            });
+
+            selectAllButton.addEventListener('click', function() {
+                let allSelected = [...courseOptions].every(option => option.querySelector('input').checked);
+                
+                courseOptions.forEach(option => {
+                    const checkbox = option.querySelector('input[type="checkbox"]');
+                    checkbox.checked = !allSelected;
+                    option.classList.toggle('selected', !allSelected);
+                });
+
+                selectAllButton.textContent = allSelected ? "Select All" : "Deselect All";
+            });
+        });
+    </script>
+</body>
+</html>

@@ -177,6 +177,8 @@ go build
 
 This will create an executable file called AGDownloader that you can run.
 
+There is also a version written in Rust, with the same options, in the [rust](rust/README.md) folder.
+
 ## Contributing
 
 Commits messages and PR titles must follow [Conventional Commits Specification](https://www.conventionalcommits.org/).
