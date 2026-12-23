@@ -14,6 +14,9 @@ import (
 	types "github.com/Astrak00/AGDownloader/types"
 )
 
+// maxListingRequests limits the courses listed at the same time
+const maxListingRequests = 16
+
 // ListAllResources returns all the files to download, and the errors of the courses that could not be listed
 func ListAllResources(courses []types.Course, userToken string, dirPath string, includeMap types.FileIncludeExcludeMap, excludeMap types.FileIncludeExcludeMap, errLogger *errorlog.ErrorLogger) ([]types.FileStore, []error) {
 	// Each goroutine writes only to the index of its course
@@ -21,16 +24,61 @@ func ListAllResources(courses []types.Course, userToken string, dirPath string, 
 	errs := make([]error, len(courses))
 
 	var wg sync.WaitGroup
+	semaphore := make(chan struct{}, maxListingRequests)
 	for i, courseItem := range courses {
 		wg.Add(1)
 		go func(i int, courseItem types.Course) {
 			defer wg.Done()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
 			filesByCourse[i], errs[i] = processCourse(courseItem, userToken, dirPath, includeMap, excludeMap, errLogger)
 		}(i, courseItem)
 	}
 	wg.Wait()
 
-	return slices.Concat(filesByCourse...), slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+	files := slices.Concat(filesByCourse...)
+	makePathsUnique(files)
+	return files, slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+}
+
+// makePathsUnique avoids that files with the same name in the same section overwrite each other.
+// The first one keeps its path and the others are saved in a folder with the name of their resource
+func makePathsUnique(files []types.FileStore) {
+	// The default file systems of macOS and Windows do not distinguish between upper and lower case
+	pathKey := strings.ToLower
+	original := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		original[pathKey(file.Dir)] = struct{}{}
+	}
+	used := make(map[string]struct{}, len(files))
+	reserve := func(path string) bool {
+		key := pathKey(path)
+		if _, exists := used[key]; exists {
+			return false
+		}
+		used[key] = struct{}{}
+		return true
+	}
+
+	for i := range files {
+		file := &files[i]
+		if reserve(file.Dir) {
+			continue
+		}
+		folder, name := filepath.Split(file.Dir)
+		moduleName := strings.Join(strings.Fields(strings.ReplaceAll(file.ModuleName, "/", "-")), " ")
+		moduleFolder := filepath.Join(folder, sanitizePath(moduleName))
+		// The resource usually has the name of its file, and a folder can't have the same path as a file
+		if _, isFile := original[pathKey(moduleFolder)]; !isFile && moduleName != "." && moduleName != ".." {
+			folder = moduleFolder
+		}
+		path := filepath.Join(folder, name)
+		ext := filepath.Ext(name)
+		for n := 2; !reserve(path); n++ {
+			path = filepath.Join(folder, fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext))
+		}
+		file.Dir = path
+	}
 }
 
 // Parses the course for available files and returns the ones to be downloaded
@@ -124,8 +172,11 @@ func getCourseContent(token, courseID string) ([]types.File, error) {
 						fileName = sanitizePath(fileName)
 					}
 					filesPresentInCourse = append(filesPresentInCourse, types.File{
-						FileName: filepath.Join(sectionName, fileName),
-						FileURL:  content.Fileurl,
+						FileName:     filepath.Join(sectionName, fileName),
+						FileURL:      content.Fileurl,
+						ModuleName:   module.Name,
+						Size:         content.Filesize,
+						TimeModified: content.Timemodified,
 					})
 				default:
 					continue
@@ -171,7 +222,14 @@ func catalogFiles(courseName string, token string, files []types.File, dirPath s
 		url := file.FileURL + "&token=" + token
 		filePath := filepath.Join(dirPath, courseName, file.FileName)
 
-		filesToDownload = append(filesToDownload, types.FileStore{FileName: file.FileName, FileURL: url, Dir: filePath})
+		filesToDownload = append(filesToDownload, types.FileStore{
+			FileName:     file.FileName,
+			FileURL:      url,
+			Dir:          filePath,
+			ModuleName:   file.ModuleName,
+			Size:         file.Size,
+			TimeModified: file.TimeModified,
+		})
 	}
 	return filesToDownload
 }

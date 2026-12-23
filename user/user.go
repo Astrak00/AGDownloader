@@ -3,7 +3,6 @@ package user
 import (
 	"fmt"
 	"io"
-	"net/http"
 	"regexp"
 	"strings"
 
@@ -18,9 +17,9 @@ TODO: Change this to a json response
 */
 func GetUserInfo(token string) (types.UserInfo, error) {
 	url := fmt.Sprintf("https://%s%s?wstoken=%s&wsfunction=core_webservice_get_site_info", types.Domain, types.Webservice, token)
-	resp, err := http.Get(url)
+	resp, err := types.HTTPClient.Get(url)
 	if err != nil {
-		return types.UserInfo{}, err
+		return types.UserInfo{}, types.HideURL(err)
 	}
 	defer resp.Body.Close()
 

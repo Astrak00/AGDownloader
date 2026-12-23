@@ -113,7 +113,7 @@ func (el *ErrorLogger) GetErrorCount() int {
 	return el.errorCount
 }
 
-// Close closes the error log file and writes summary
+// Close closes the error log file and writes summary. If there were no errors, the log is removed
 func (el *ErrorLogger) Close() error {
 	if el == nil || el.file == nil {
 		return nil
@@ -121,6 +121,13 @@ func (el *ErrorLogger) Close() error {
 
 	el.mu.Lock()
 	defer el.mu.Unlock()
+
+	if el.errorCount == 0 {
+		el.file.Close()
+		os.Remove(el.file.Name())
+		os.Remove(filepath.Dir(el.file.Name())) // Only succeeds if there are no other logs
+		return nil
+	}
 
 	// Write summary
 	el.logger.Printf("\n=======================================================\n")

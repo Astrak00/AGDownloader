@@ -2,12 +2,16 @@ package download
 
 import (
 	"bytes"
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,46 +26,69 @@ import (
 )
 
 const (
-	maxRetries     = 3
-	initialBackoff = 1 * time.Second
+	maxRetries      = 3
+	refreshInterval = 200 * time.Millisecond
+	barWidth        = 30
+	maxShownErrors  = 5
+	bytesPerMB      = 1e6
+	partialSuffix   = ".part" // Extension of the files that are being downloaded
 )
 
+// initialBackoff is the time before the first retry. It is doubled on each of the following ones
+var initialBackoff = 1 * time.Second
+
+// permanentError is an error that will happen again if the download is retried
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
 type model struct {
-	totalFiles     int32
-	completedFiles int32
-	currentFile    string
-	errs           []string
-	cancelled      bool
-	done           bool // all the downloads have finished
-	errorLogger    *errorlog.ErrorLogger
+	totalFiles      int
+	completedFiles  int
+	totalBytes      int64
+	downloadedBytes *atomic.Int64 // updated by the downloads
+	startTime       time.Time
+	currentFile     string
+	errs            []string
+	cancelled       bool
+	done            bool // all the downloads have finished
+	errorLogger     *errorlog.ErrorLogger
 }
 
 func (m model) Init() tea.Cmd {
-	// No initialization
-	return nil
+	return refresh()
+}
+
+// refresh updates the downloaded bytes periodically, as big files take a long time to complete
+func refresh() tea.Cmd {
+	return tea.Tick(refreshInterval, func(time.Time) tea.Msg { return refreshMsg{} })
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case refreshMsg:
+		return m, refresh()
+
 	case progressMsg:
-		atomic.AddInt32(&m.completedFiles, 1)
+		m.completedFiles++
 		m.currentFile = msg.fileName
 		return m, nil
 
 	case errorMsg:
-		errStr := fmt.Sprintf("Error downloading %s: %v", msg.fileName, msg.err)
-		m.errs = append(m.errs, errStr)
+		m.errs = append(m.errs, fmt.Sprintf("Error downloading %s: %v", msg.file.FileName, msg.err))
 
 		// Log error to file
 		if m.errorLogger != nil {
+			// The token is the last parameter, and must not be saved in the logs
+			fileURL, _, _ := strings.Cut(msg.file.FileURL, "&token=")
 			m.errorLogger.LogErrorWithDetails(
 				errorlog.ErrorTypeDownload,
-				fmt.Sprintf("Failed to download file: %s", msg.fileName),
+				fmt.Sprintf("Failed to download file: %s", msg.file.FileName),
 				msg.err,
 				map[string]string{
-					"file":      msg.fileName,
-					"file_url":  msg.fileURL,
-					"file_path": msg.filePath,
+					"file":      msg.file.FileName,
+					"file_url":  fileURL,
+					"file_path": msg.file.Dir,
 				},
 			)
 		}
@@ -81,27 +108,38 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) View() string {
-	// Gradient styling
+// progress returns the downloaded fraction, between 0 and 1
+func (m model) progress() float64 {
+	if m.completedFiles == m.totalFiles {
+		return 1
+	}
+	if m.totalBytes == 0 {
+		return float64(m.completedFiles) / float64(m.totalFiles)
+	}
+	// The sizes given by AulaGlobal may not be exact, so don't show 100% until all the files are completed
+	return min(float64(m.downloadedBytes.Load())/float64(m.totalBytes), 0.999)
+}
 
-	progress := float64(m.completedFiles) / float64(m.totalFiles) * 100
-	barWidth := 30
-	filled := int(progress / 100 * float64(barWidth))
-	empty := barWidth - filled
+func (m model) View() string {
+	filled := int(m.progress() * barWidth)
 
 	filledBar := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#7D56F4")).
-		Render(string(repeat('█', filled)))
+		Render(strings.Repeat("█", filled))
 
 	emptyBar := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#353C49")).
-		Render(string(repeat(' ', empty)))
+		Render(strings.Repeat(" ", barWidth-filled))
 
-	bar := fmt.Sprintf("%s%s %.1f%%", filledBar, emptyBar, progress)
+	bar := fmt.Sprintf("%s%s %.1f%%", filledBar, emptyBar, m.progress()*100)
+
+	downloadedMB := float64(m.downloadedBytes.Load()) / bytesPerMB
+	speed := downloadedMB / max(time.Since(m.startTime).Seconds(), 0.001)
 
 	view := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#FFFFFF")).
-		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d\n", bar, m.completedFiles, m.totalFiles))
+		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d (%.1f MB, %.1f MB/s)\n",
+			bar, m.completedFiles, m.totalFiles, downloadedMB, speed))
 
 	finished := m.done || m.cancelled
 	if m.currentFile != "" && !finished {
@@ -113,7 +151,12 @@ func (m model) View() string {
 		view += lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#FF3333")).
 			Render("\nErrors:\n")
-		for _, e := range m.errs {
+		// Showing too many errors would push the progress out of the terminal
+		hidden := max(len(m.errs)-maxShownErrors, 0)
+		if hidden > 0 {
+			view += fmt.Sprintf("- (%d previous errors)\n", hidden)
+		}
+		for _, e := range m.errs[hidden:] {
 			view += fmt.Sprintf("- %s\n", e)
 		}
 	}
@@ -123,6 +166,8 @@ func (m model) View() string {
 	return view
 }
 
+type refreshMsg struct{}
+
 type progressMsg struct {
 	fileName string
 }
@@ -131,94 +176,152 @@ type progressMsg struct {
 type doneMsg struct{}
 
 type errorMsg struct {
-	fileName string
-	fileURL  string
-	filePath string
-	err      error
-}
-
-func repeat(char rune, count int) []rune {
-	out := make([]rune, count)
-	for i := range out {
-		out[i] = char
-	}
-	return out
+	file types.FileStore
+	err  error
 }
 
 // DownloadFiles orchestrates the file downloads and displays progress using Bubble Tea.
-func DownloadFiles(files []types.FileStore, maxGoroutines int, courses []types.Course, errLogger *errorlog.ErrorLogger) {
-	totalFiles := len(files)
-	if maxGoroutines == -1 {
-		maxGoroutines = totalFiles
-	}
-
-	m := model{
-		totalFiles:  int32(totalFiles),
-		errorLogger: errLogger,
-	}
-
-	if m.totalFiles == 0 {
+// The files that are already in the directory are skipped, unless force is set
+func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLogger *errorlog.ErrorLogger) {
+	if len(files) == 0 {
 		color.Red("No files to download\n")
 		return
+	}
+
+	pending := files
+	if !force {
+		pending = pendingFiles(files)
+		if skipped := len(files) - len(pending); skipped > 0 {
+			color.Green("Files already downloaded: %d\n", skipped)
+		}
+		if len(pending) == 0 {
+			color.Green("Everything is up to date\n")
+			return
+		}
+	}
+
+	// Start with the biggest files, so the last ones to finish are not a few big ones using a single connection each
+	slices.SortStableFunc(pending, func(a, b types.FileStore) int { return cmp.Compare(b.Size, a.Size) })
+
+	m := model{
+		totalFiles:      len(pending),
+		downloadedBytes: &atomic.Int64{},
+		startTime:       time.Now(),
+		errorLogger:     errLogger,
+	}
+	for _, file := range pending {
+		m.totalBytes += file.Size
 	}
 
 	// Create the Bubble Tea program
 	p := tea.NewProgram(m)
 
-	// Start the program in a goroutine
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan struct{})
+
+	// Start the downloads in the background
 	go func() {
-		var wg sync.WaitGroup
-		semaphore := make(chan struct{}, maxGoroutines)
-
-		for _, fileStore := range files {
-			wg.Add(1)
-			go func(fileStore types.FileStore) {
-				defer wg.Done()
-				semaphore <- struct{}{}
-				defer func() { <-semaphore }()
-				if err := downloadFileWithRetry(fileStore, 0); err != nil {
-					p.Send(errorMsg{
-						fileName: fileStore.FileName,
-						fileURL:  fileStore.FileURL,
-						filePath: fileStore.Dir,
-						err:      err,
-					})
-				} else {
-					p.Send(progressMsg{fileName: fileStore.FileName})
-				}
-			}(fileStore)
-		}
-		wg.Wait()
-
-		// Quit the program after all downloads are complete
+		defer close(finished)
+		downloadAll(ctx, pending, numWorkers(maxGoroutines, len(pending)), m.downloadedBytes, p.Send)
 		p.Send(doneMsg{})
 	}()
 
 	finalModel, err := p.Run()
+	// Wait for the interrupted downloads to remove their partial files
+	cancel()
+	<-finished
 	if err != nil {
 		log.Fatalf("Error: %v\n", err)
 	}
 
-	if finalModel.(model).cancelled {
-		os.Exit(0)
+	result := finalModel.(model)
+	switch {
+	case result.cancelled:
+		color.Yellow("Download cancelled. Run the program again to continue\n")
+	case len(result.errs) > 0:
+		color.Yellow("Download finished, but %d of %d files failed\n", len(result.errs), result.totalFiles)
+	default:
+		color.Green("Download completed successfully \n")
+	}
+}
+
+// numWorkers returns the simultaneous downloads to use. Values lower than 1 mean as many as possible
+func numWorkers(requested int, files int) int {
+	if requested < 1 || requested > types.MaxConnections {
+		requested = types.MaxConnections
+	}
+	return min(requested, files)
+}
+
+// downloadAll downloads the files using the given number of workers, sending the result of each one
+func downloadAll(ctx context.Context, files []types.FileStore, workers int, downloadedBytes *atomic.Int64, send func(tea.Msg)) {
+	queue := make(chan types.FileStore)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for file := range queue {
+				err := downloadFileWithRetry(ctx, file, downloadedBytes)
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					send(errorMsg{file: file, err: err})
+				} else {
+					send(progressMsg{fileName: file.FileName})
+				}
+			}
+		}()
 	}
 
-	color.Green("Download completed successfully \n")
+	defer wg.Wait()
+	defer close(queue)
+	for _, file := range files {
+		select {
+		case queue <- file:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// pendingFiles returns the files that are not in the directory, or have changed in AulaGlobal
+func pendingFiles(files []types.FileStore) []types.FileStore {
+	pending := make([]types.FileStore, 0, len(files))
+	for _, file := range files {
+		if !isDownloaded(file) {
+			pending = append(pending, file)
+		}
+	}
+	return pending
+}
+
+func isDownloaded(file types.FileStore) bool {
+	info, err := os.Stat(file.Dir)
+	// Without a known size, it is not possible to know if the file is complete
+	return err == nil && info.Mode().IsRegular() && file.Size > 0 && info.Size() == file.Size &&
+		info.ModTime().Unix() >= file.TimeModified
 }
 
 // downloadFileWithRetry attempts to download a file with exponential backoff retry logic
-func downloadFileWithRetry(fileStore types.FileStore, attemptNum int) error {
-	err := downloadFile(fileStore)
-	if err != nil && attemptNum < maxRetries {
-		// Calculate backoff duration (exponential backoff)
-		backoffDuration := initialBackoff * time.Duration(1<<uint(attemptNum))
-		log.Printf("Download failed for %s (retry %d of %d), retrying in %v: %v\n",
-			fileStore.FileName, attemptNum+1, maxRetries, backoffDuration, err)
+func downloadFileWithRetry(ctx context.Context, file types.FileStore, downloadedBytes *atomic.Int64) error {
+	backoff := initialBackoff
+	for attempt := 0; ; attempt++ {
+		err := downloadFile(ctx, file, downloadedBytes)
+		var permanent permanentError
+		if err == nil || attempt == maxRetries || errors.As(err, &permanent) {
+			return err
+		}
 
-		time.Sleep(backoffDuration)
-		return downloadFileWithRetry(fileStore, attemptNum+1)
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		backoff *= 2
 	}
-	return err
 }
 
 // checkMoodleError detects the errors that Moodle sends as JSON with status 200 instead of the file.
@@ -233,52 +336,78 @@ func checkMoodleError(resp *http.Response) (io.Reader, error) {
 		return nil, err
 	}
 	if err := types.MoodleError(start); err != nil {
-		return nil, err
+		return nil, permanentError{err}
 	}
 	return io.MultiReader(bytes.NewReader(start), resp.Body), nil
 }
 
-func downloadFile(fileStore types.FileStore) error {
-	resp, err := http.Get(fileStore.FileURL)
+// checkStatus returns an error if the response is not successful
+func checkStatus(status int) error {
+	if status >= 200 && status < 300 {
+		return nil
+	}
+	err := fmt.Errorf("unexpected HTTP status %d", status)
+	// Client errors, like a file that does not exist, are not fixed by trying again
+	if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
+		return permanentError{err}
+	}
+	return err
+}
+
+// countingWriter adds the written bytes to a counter shared between downloads
+type countingWriter struct {
+	total   *atomic.Int64
+	written int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.total.Add(int64(len(p)))
+	c.written += int64(len(p))
+	return len(p), nil
+}
+
+// downloadFile saves the file with a temporary name until it is complete, so an interrupted
+// download never leaves an incomplete file that looks correct
+func downloadFile(ctx context.Context, file types.FileStore, downloadedBytes *atomic.Int64) (err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, file.FileURL, nil)
 	if err != nil {
-		return fmt.Errorf("error downloading the file: %v", err)
+		return permanentError{errors.New("error downloading the file: invalid URL")}
 	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			fmt.Println("Error closing body")
-		}
-	}(resp.Body)
-
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("error downloading the file: unexpected HTTP status %d", resp.StatusCode)
+	resp, err := types.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("error downloading the file: %w", types.HideURL(err))
 	}
+	defer resp.Body.Close()
 
+	if err := checkStatus(resp.StatusCode); err != nil {
+		return fmt.Errorf("error downloading the file: %w", err)
+	}
 	body, err := checkMoodleError(resp)
 	if err != nil {
 		return fmt.Errorf("error downloading the file: %w", err)
 	}
 
-	dir := filepath.Dir(fileStore.Dir)
-	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
-		return fmt.Errorf("error creating the directory: %v", err)
+	if err := os.MkdirAll(filepath.Dir(file.Dir), os.ModePerm); err != nil {
+		return permanentError{fmt.Errorf("error creating the directory: %w", err)}
 	}
-
-	out, err := os.Create(fileStore.Dir)
+	partialPath := file.Dir + partialSuffix
+	out, err := os.Create(partialPath)
 	if err != nil {
-		return fmt.Errorf("error creating the file: %v", err)
+		return permanentError{fmt.Errorf("error creating the file: %w", err)}
 	}
-	defer func(out *os.File) {
-		err := out.Close()
-		if err != nil {
-			fmt.Println("Error closing file")
-		}
-	}(out)
 
-	_, err = io.Copy(out, body)
+	counter := &countingWriter{total: downloadedBytes}
+	_, err = io.Copy(io.MultiWriter(out, counter), body)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(partialPath, file.Dir)
+	}
 	if err != nil {
-		return fmt.Errorf("error copying the file: %v", err)
+		os.Remove(partialPath)
+		downloadedBytes.Add(-counter.written) // It will be downloaded again from the start
+		return fmt.Errorf("error saving the file: %w", err)
 	}
-
 	return nil
 }

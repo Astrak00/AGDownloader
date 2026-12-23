@@ -30,9 +30,9 @@ func (f fakeAulaGlobal) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func useFakeAulaGlobal(t *testing.T, fake fakeAulaGlobal) {
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = fake
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	oldTransport := types.HTTPClient.Transport
+	types.HTTPClient.Transport = fake
+	t.Cleanup(func() { types.HTTPClient.Transport = oldTransport })
 }
 
 func TestFetchCoursesReportsInvalidToken(t *testing.T) {
@@ -96,6 +96,13 @@ func TestListAllResourcesKeepsGoodCourses(t *testing.T) {
 
 	courses := []types.Course{{Name: "Denied", ID: "denied"}, {Name: "Good", ID: "good"}, {Name: "Offline", ID: "offline"}}
 	found, errs := files.ListAllResources(courses, "SECRET", t.TempDir(), nil, nil, nil)
+	paths := make(map[string]bool)
+	for _, file := range found {
+		paths[file.Dir] = true
+	}
+	if len(paths) != len(found) {
+		t.Errorf("%d files share only %d paths", len(found), len(paths))
+	}
 	if len(found) != filesPerCourse {
 		t.Errorf("found %d files, want %d", len(found), filesPerCourse)
 	}

@@ -1,5 +1,11 @@
 package types
 
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
 const (
 	Domain     = "aulaglobal.uc3m.es"
 	Webservice = "/webservice/rest/server.php"
@@ -17,6 +23,7 @@ type ProgramArgs struct {
 	Timeline           bool
 	IncludedExtensions []string
 	ExcludedExtensions []string
+	Force              bool
 }
 
 // Check if all the arguments are assigned
@@ -28,8 +35,11 @@ func (p ProgramArgs) CheckAllAsigned() bool {
 }
 
 type File struct {
-	FileName string
-	FileURL  string
+	FileName     string
+	FileURL      string
+	ModuleName   string // Name of the resource that contains the file
+	Size         int64  // Size in bytes, 0 if AulaGlobal does not know it
+	TimeModified int64  // Unix time of the last modification in AulaGlobal
 }
 
 type Course struct {
@@ -40,13 +50,21 @@ type Course struct {
 // Define a named type for a slice of Course
 type Courses []Course
 
+// SortByName sorts the courses alphabetically
 func (cl Courses) SortByName() {
-	// Simple bubble sort for demonstration (not efficient for large lists)
-	for i := 0; i < len(cl)-1; i++ {
-		for j := 0; j < len(cl)-i-1; j++ {
-			if cl[j].Name > cl[j+1].Name {
-				cl[j], cl[j+1] = cl[j+1], cl[j]
-			}
+	slices.SortStableFunc(cl, func(a, b Course) int { return strings.Compare(a.Name, b.Name) })
+}
+
+// MakeNamesUnique adds the ID to the courses that share their name (e.g. the same subject in different years),
+// as the name identifies the course when selecting it and is the folder where its files are saved
+func (cl Courses) MakeNamesUnique() {
+	repetitions := make(map[string]int, len(cl))
+	for _, course := range cl {
+		repetitions[course.Name]++
+	}
+	for i, course := range cl {
+		if repetitions[course.Name] > 1 {
+			cl[i].Name = fmt.Sprintf("%s (%s)", course.Name, course.ID)
 		}
 	}
 }
@@ -61,9 +79,12 @@ func (c Courses) GetCoursesName() []string {
 }
 
 type FileStore struct {
-	FileName string
-	FileURL  string
-	Dir      string
+	FileName     string
+	FileURL      string
+	Dir          string
+	ModuleName   string
+	Size         int64
+	TimeModified int64
 }
 
 type UserInfo struct {

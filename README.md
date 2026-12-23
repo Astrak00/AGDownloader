@@ -72,9 +72,13 @@ Usage of ./AGDownloader:
       --courses strings   Ids or names of the courses to be downloaded, enclosed in ", separated by spaces.
                           "all" downloads all courses
       --dir string        Directory where you want to save the files
-      --fast              Set MaxGoroutines to the number of files for fastest downloading
+      --exclude strings   Do not download files with these extensions (e.g., mkv,mp4). Separate the extensions with commas
+      --fast              Use as many simultaneous downloads as possible
+      --force             Download again the files that are already in the directory
+      --include strings   Only download files with these extensions (e.g., pdf,pptx). Separate the extensions with commas
       --l string          Language of the course names: ES (Español) or EN (English) (default "ES")
       --p int             Number of cores to be used while downloading
+      --timeline          Fetch all courses (current, past, and future) using timeline classification API
       --token string      Aula Global user security token 'aulaglobalmovil'
       --web               Select the courses using the web interface
 ```
@@ -108,7 +112,9 @@ You can specify the courses you want to download by using the `--courses` parame
 ./AGDownload --courses "Ingeniería Inteligencia"
 ```
 
-This parameter will download all the courses that contain the words "Ingeniería" or "Inteligencia" in their name.
+This parameter will download all the courses that contain the words "Ingeniería" or "Inteligencia" in their name. If there are courses with the whole text in their name, only those are downloaded. Words with less than 4 letters are ignored.
+
+When several courses have the same name, their ID is added to it to tell them apart.
 
 #### Directory
 
@@ -120,13 +126,19 @@ You can specify the directory where you want to save the files by using the `--d
 
 #### Cores
 
-You can specify the number of cores you want to use while downloading the files by using the `--p` parameter. The default value is 4.
+You can specify the number of cores you want to use while downloading the files by using the `--p` parameter. If it is not specified, the program will ask for it, suggesting half of the cores of your computer. The maximum is 50.
 
 ```
 ./AGDownload --p 8
 ```
 
-You can also specify the `--fast` flag that sets the number of processes to the total number of files you will be downloading. This is the fastest way of downloading but may consume more resources.
+You can also specify the `--fast` flag to use the maximum of 50 simultaneous downloads. It may consume more resources.
+
+#### Updating the files
+
+If you run the program again with the same directory, only the new or modified files are downloaded. The files whose size is not provided by Aula Global, such as web pages, are always downloaded.
+
+You can use the `--force` flag to download everything again.
 
 ### F.A.Q.
 

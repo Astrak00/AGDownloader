@@ -1,14 +1,20 @@
 package download
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/Astrak00/AGDownloader/errorlog"
 	"github.com/Astrak00/AGDownloader/types"
 )
 
@@ -20,11 +26,11 @@ func TestDownloadFileWritesSuccessfulResponse(t *testing.T) {
 	defer server.Close()
 
 	target := filepath.Join(t.TempDir(), "course", "file.txt")
-	err := downloadFile(types.FileStore{
+	err := downloadFile(context.Background(), types.FileStore{
 		FileName: "file.txt",
 		FileURL:  server.URL,
 		Dir:      target,
-	})
+	}, &atomic.Int64{})
 	if err != nil {
 		t.Fatalf("downloadFile returned error: %v", err)
 	}
@@ -45,11 +51,11 @@ func TestDownloadFileRejectsNonSuccessStatus(t *testing.T) {
 	defer server.Close()
 
 	target := filepath.Join(t.TempDir(), "missing.txt")
-	err := downloadFile(types.FileStore{
+	err := downloadFile(context.Background(), types.FileStore{
 		FileName: "missing.txt",
 		FileURL:  server.URL,
 		Dir:      target,
-	})
+	}, &atomic.Int64{})
 	if err == nil {
 		t.Fatal("expected error for non-2xx response")
 	}
@@ -80,7 +86,7 @@ func TestDownloadFileHandlesJSONResponses(t *testing.T) {
 			defer server.Close()
 
 			target := filepath.Join(t.TempDir(), "file.json")
-			err := downloadFile(types.FileStore{FileName: "file.json", FileURL: server.URL, Dir: target})
+			err := downloadFile(context.Background(), types.FileStore{FileName: "file.json", FileURL: server.URL, Dir: target}, &atomic.Int64{})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
 			}
@@ -99,7 +105,7 @@ func TestDownloadFileHandlesJSONResponses(t *testing.T) {
 }
 
 func TestViewHidesProgressDetailsWhenFinished(t *testing.T) {
-	m := model{totalFiles: 1, completedFiles: 1, currentFile: "slides.pdf", errs: []string{"failed.pdf"}}
+	m := model{downloadedBytes: &atomic.Int64{}, totalFiles: 1, completedFiles: 1, currentFile: "slides.pdf", errs: []string{"failed.pdf"}}
 	if view := m.View(); !strings.Contains(view, "slides.pdf") || !strings.Contains(view, "to quit") {
 		t.Fatalf("expected current file and quit hint while downloading, got %q", view)
 	}
@@ -111,5 +117,135 @@ func TestViewHidesProgressDetailsWhenFinished(t *testing.T) {
 	}
 	if !strings.Contains(view, "failed.pdf") {
 		t.Fatalf("expected errors to stay visible when finished, got %q", view)
+	}
+}
+
+func TestDownloadFileWithRetryOnlyRetriesTemporaryErrors(t *testing.T) {
+	oldBackoff := initialBackoff
+	initialBackoff = time.Millisecond
+	defer func() { initialBackoff = oldBackoff }()
+
+	tests := map[int]int32{
+		http.StatusNotFound:            1,
+		http.StatusTooManyRequests:     maxRetries + 1,
+		http.StatusInternalServerError: maxRetries + 1,
+	}
+	for status, wantRequests := range tests {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(status)
+		}))
+		file := types.FileStore{FileURL: server.URL, Dir: filepath.Join(t.TempDir(), "file")}
+		if err := downloadFileWithRetry(context.Background(), file, &atomic.Int64{}); err == nil {
+			t.Errorf("status %d: expected an error", status)
+		}
+		server.Close()
+		if requests.Load() != wantRequests {
+			t.Errorf("status %d: made %d requests, want %d", status, requests.Load(), wantRequests)
+		}
+	}
+}
+
+func TestInterruptedDownloadKeepsPreviousFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("incomplete"))
+	}))
+	defer server.Close()
+
+	target := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(target, []byte("previous"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var downloaded atomic.Int64
+	if err := downloadFile(context.Background(), types.FileStore{FileURL: server.URL, Dir: target}, &downloaded); err == nil {
+		t.Fatal("expected an error for an incomplete response")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "previous" {
+		t.Errorf("content = %q, want the previous file", got)
+	}
+	if _, err := os.Stat(target + partialSuffix); !os.IsNotExist(err) {
+		t.Error("expected the partial file to be removed")
+	}
+	if downloaded.Load() != 0 {
+		t.Errorf("downloaded bytes = %d, want 0", downloaded.Load())
+	}
+}
+
+func TestPendingFilesSkipsOnlyCompleteAndCurrentFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(path, []byte("12345"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour).Unix()
+	tests := map[string]struct {
+		file types.FileStore
+		want bool
+	}{
+		"same file":         {types.FileStore{Dir: path, Size: 5}, false},
+		"missing":           {types.FileStore{Dir: path + "2", Size: 5}, true},
+		"different size":    {types.FileStore{Dir: path, Size: 6}, true},
+		"unknown size":      {types.FileStore{Dir: path}, true},
+		"modified remotely": {types.FileStore{Dir: path, Size: 5, TimeModified: future}, true},
+	}
+	for name, tt := range tests {
+		if got := len(pendingFiles([]types.FileStore{tt.file})) == 1; got != tt.want {
+			t.Errorf("%s: pending = %t, want %t", name, got, tt.want)
+		}
+	}
+}
+
+func TestDownloadAllStopsWhenCancelled(t *testing.T) {
+	started := make(chan struct{}, 100)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	files := make([]types.FileStore, 20)
+	for i := range files {
+		files[i] = types.FileStore{FileURL: server.URL, Dir: filepath.Join(t.TempDir(), "file")}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		downloadAll(ctx, files, 3, &atomic.Int64{}, func(tea.Msg) { t.Error("unexpected result after cancelling") })
+	}()
+	<-started
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("downloads did not stop")
+	}
+}
+
+func TestErrorLogDoesNotIncludeToken(t *testing.T) {
+	dir := t.TempDir()
+	logger, err := errorlog.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := model{downloadedBytes: &atomic.Int64{}, totalFiles: 1, errorLogger: logger}
+	m.Update(errorMsg{file: types.FileStore{FileURL: "https://example.com/a.pdf?forcedownload=1&token=SECRET"}, err: errors.New("failed")})
+	path := logger.GetLogFilePath()
+	logger.Close()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), "SECRET") || !strings.Contains(string(content), "example.com/a.pdf") {
+		t.Fatalf("expected the URL without the token, got %s", content)
+	}
+}
+
+func TestNumWorkers(t *testing.T) {
+	for _, tt := range []struct{ requested, files, want int }{{10, 100, 10}, {10, 3, 3}, {-1, 1000, types.MaxConnections}, {-5, 4, 4}} {
+		if got := numWorkers(tt.requested, tt.files); got != tt.want {
+			t.Errorf("numWorkers(%d, %d) = %d, want %d", tt.requested, tt.files, got, tt.want)
+		}
 	}
 }

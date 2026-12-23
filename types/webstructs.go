@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // ErrInvalidToken is returned when AulaGlobal rejects the token (wrong or expired)
@@ -23,14 +24,14 @@ type WebCourse []struct {
 			Author         *string `json:"author"`
 			Filename       string  `json:"filename"`
 			Filepath       *string `json:"filepath"`
-			Filesize       int     `json:"filesize"`
+			Filesize       int64   `json:"filesize"`
 			Fileurl        string  `json:"fileurl"`
 			Isexternalfile bool    `json:"isexternalfile"`
 			License        *string `json:"license"`
 			Mimetype       string  `json:"mimetype,omitempty"`
 			Sortorder      *int    `json:"sortorder"`
 			Timecreated    *int    `json:"timecreated"`
-			Timemodified   int     `json:"timemodified"`
+			Timemodified   int64   `json:"timemodified"`
 			Type           string  `json:"type"`
 			Userid         *int    `json:"userid"`
 		} `json:"contents,omitempty"`
@@ -127,17 +128,35 @@ type TimelineCourses struct {
 	} `json:"courses"`
 }
 
+// MaxConnections is the maximum number of simultaneous downloads, to avoid overloading AulaGlobal
+const MaxConnections = 50
+
+// HTTPClient is shared by all the requests to AulaGlobal, so the connections are reused.
+// The default client only keeps 2 idle connections per host, opening new ones for most of the files
+var HTTPClient = newHTTPClient()
+
+func newHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = MaxConnections
+	transport.ResponseHeaderTimeout = time.Minute
+	return &http.Client{Transport: transport}
+}
+
+// HideURL removes the URL from the errors of the HTTP client, as it includes the token
+func HideURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 // GetJson returns the body of a webservice response, or an error if the request failed or
 // Moodle answered with an exception
 func GetJson(URL string) ([]byte, error) {
-	resp, err := http.Get(URL)
+	resp, err := HTTPClient.Get(URL)
 	if err != nil {
-		// url.Error includes the whole URL, token included, so only keep the cause
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return nil, fmt.Errorf("error contacting AulaGlobal: %w", err)
+		return nil, fmt.Errorf("error contacting AulaGlobal: %w", HideURL(err))
 	}
 	defer resp.Body.Close()
 

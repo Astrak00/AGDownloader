@@ -95,22 +95,23 @@ func main() {
 		log.Fatalf("Error getting courses: %v\n", err)
 	}
 
+	// Let the user select the courses to download, unless they are in the arguments
 	var coursesList []types.Course
 	if arguments.WebUI {
 		coursesList = webui.ShowCourseWeb(courses)
 	} else {
 		coursesList = c.SelectCoursesInteractive(arguments.Language, arguments.CoursesList, courses)
 	}
-	// Create an interactive list so the user can select the courses to download
 
 	// List all the resources to download
+	fmt.Println("Looking for files in the selected courses...")
 	filesToDownload, listErrors := files.ListAllResources(coursesList, arguments.UserToken, arguments.DirPath, includeMap, excludeMap, errLogger)
 	for _, err := range listErrors {
 		fmt.Println("Error:", err)
 	}
 
 	// Download all the files
-	download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, coursesList, errLogger)
+	download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, arguments.Force, errLogger)
 }
 
 // fetchCourses obtains the courses of the user, using the API selected in the arguments

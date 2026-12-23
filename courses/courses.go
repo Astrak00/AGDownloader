@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -15,6 +17,9 @@ import (
 
 	types "github.com/Astrak00/AGDownloader/types"
 )
+
+// minWordLength is the length of the shortest word used to search courses
+const minWordLength = 4
 
 // GetCourses obtains the courses, the localized name and ID, given a userID
 // Returns a slice of courses
@@ -50,8 +55,7 @@ func GetCourses(token string, userID string, language int) (types.Courses, error
 		}
 	}
 
-	defer color.Green("Number of courses found: %d\n", len(courses))
-	return courses, nil
+	return prepareCourses(courses), nil
 }
 
 // GetCoursesByTimeline obtains all courses (current, past, and future) using the timeline classification API
@@ -88,8 +92,15 @@ func GetCoursesByTimeline(token string, language int) (types.Courses, error) {
 		}
 	}
 
-	defer color.Green("Number of courses found: %d\n", len(courses))
-	return courses, nil
+	return prepareCourses(courses), nil
+}
+
+// prepareCourses leaves the courses ready to be shown and selected
+func prepareCourses(courses types.Courses) types.Courses {
+	courses.MakeNamesUnique()
+	courses.SortByName()
+	color.Green("Number of courses found: %d\n", len(courses))
+	return courses
 }
 
 // Check if the name of the course contains invalid names that should not be downloaded
@@ -212,39 +223,78 @@ func extractCourseNameFromFullDisplay(fullDisplay string, lang int) string {
 	}
 }
 
-// SelectCoursesInteractive is the entry point for prompting the user:
+// SelectCoursesInteractive returns the courses indicated by the user with --courses,
+// or prompts for them if there are none
 func SelectCoursesInteractive(language int, selectedCourses []string, courses types.Courses) []types.Course {
-
-	// Sort the courses by name
-	courses.SortByName()
-
-	if len(selectedCourses) != 0 && selectedCourses[0] == "all" {
-		return courses
-	} else if len(selectedCourses) == 0 {
+	if len(selectedCourses) == 0 {
 		// Use our Bubble Tea-based checkboxes
-		prompt := "Select the courses you want to download\n"
-		coursesName := courses.GetCoursesName()
-
-		selectedCourses = checkboxesCourses(prompt, coursesName)
+		selected := checkboxesCourses("Select the courses you want to download\n", courses.GetCoursesName())
+		return filterCourses(courses, func(i int) bool { return selected[i] })
 	}
+	return matchCourses(selectedCourses, courses)
+}
 
-	coursesToDownload := make([]types.Course, 0, len(selectedCourses))
-	courseMap := make(map[string]types.Course)
-	for _, c := range courses {
-		courseMap[c.Name] = c
-	}
-
-	for _, courseName := range selectedCourses {
-		if course, exists := courseMap[courseName]; exists {
-			coursesToDownload = append(coursesToDownload, course)
+func filterCourses(courses types.Courses, keep func(index int) bool) []types.Course {
+	filtered := make([]types.Course, 0, len(courses))
+	for i, course := range courses {
+		if keep(i) {
+			filtered = append(filtered, course)
 		}
 	}
-	return coursesToDownload
+	return filtered
+}
+
+// matchCourses finds the courses by ID or name. Each text is first searched as a whole and, if no course has it,
+// as a list of IDs and words separated by spaces
+func matchCourses(searches []string, courses types.Courses) []types.Course {
+	selected := make(map[int]bool)
+	// An exact ID or name selects only that course, although other names contain it
+	selectExact := func(text string) bool {
+		i := slices.IndexFunc(courses, func(c types.Course) bool { return c.ID == text || c.Name == text })
+		if i != -1 {
+			selected[i] = true
+		}
+		return i != -1
+	}
+	// Selects the courses with the text in their name and returns if there were any
+	selectContaining := func(text string) bool {
+		found := false
+		lowerText := strings.ToLower(text)
+		for i, course := range courses {
+			if strings.Contains(strings.ToLower(course.Name), lowerText) {
+				selected[i] = true
+				found = true
+			}
+		}
+		return found
+	}
+
+	for _, text := range searches {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		if strings.EqualFold(text, "all") {
+			return courses
+		}
+
+		if selectExact(text) || selectContaining(text) {
+			continue
+		}
+		for _, word := range strings.Fields(text) {
+			// Words like "de" or "the" would select almost every course
+			isLongEnough := utf8.RuneCountInString(word) >= minWordLength
+			if !selectExact(word) && !(isLongEnough && selectContaining(word)) {
+				color.Yellow("No course matches %q\n", word)
+			}
+		}
+	}
+	return filterCourses(courses, func(i int) bool { return selected[i] })
 }
 
 // checkboxesCourses uses Bubble Tea to allow the user to interactively
 // select items by pressing up/down to move and space to toggle selection.
-func checkboxesCourses(label string, opts []string) []string {
+func checkboxesCourses(label string, opts []string) map[int]bool {
 	m := initialModel(label, opts)
 
 	// Run the Bubble Tea program
@@ -260,7 +310,7 @@ func checkboxesCourses(label string, opts []string) []string {
 		if mFinal.cancelled {
 			os.Exit(0)
 		}
-		return mFinal.selectedItems()
+		return mFinal.selected
 	}
 	return nil
 }
@@ -410,15 +460,4 @@ func (m model) View() string {
 	}
 	s += "\n(↑/↓ or k/j to navigate, space to toggle, enter to confirm, q to quit)\n(*/→ to select all, ←/0 to select none)"
 	return s
-}
-
-// selectedItems returns the items that the user marked as selected
-func (m model) selectedItems() []string {
-	results := []string{}
-	for i, selected := range m.selected {
-		if selected {
-			results = append(results, m.items[i])
-		}
-	}
-	return results
 }

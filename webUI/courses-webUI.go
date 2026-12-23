@@ -2,8 +2,10 @@ package webui
 
 import (
 	"fmt"
+	"html"
+	"log"
+	"net"
 	"net/http"
-	"os/exec"
 
 	"github.com/Astrak00/AGDownloader/types"
 )
@@ -16,13 +18,6 @@ func ShowCourseWeb(courses []types.Course) []types.Course {
 	// Handle the main page (the form) and the submission endpoint.
 	http.HandleFunc("/", formHandler)
 	// http.HandleFunc("/submit", submitHandler)
-
-	// fmt.Println("Server running on http://localhost:8888")
-	// Open the default browser with the URL.
-	err := exec.Command("open", "http://localhost:8888").Start()
-	if err != nil {
-		fmt.Println("Error:", err)
-	}
 
 	// Start the server and wait for the form submission.
 	selectedCourses := make(chan []string)
@@ -49,7 +44,13 @@ func ShowCourseWeb(courses []types.Course) []types.Course {
 
 	})
 
-	go http.ListenAndServe(":8888", nil)
+	// Only accept connections from this computer
+	listener, err := net.Listen("tcp", "localhost:8888")
+	if err != nil {
+		log.Fatalf("Error starting the web interface: %v\n", err)
+	}
+	go http.Serve(listener, nil)
+	openBrowser("http://localhost:8888")
 
 	// Wait for the selected courses.
 	selected := <-selectedCourses
@@ -73,11 +74,12 @@ func formHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Loop through the letters A-Z to create a checkbox for each.
 	for _, course := range courseList {
+		name := html.EscapeString(course.Name)
 		fmt.Fprintf(w, ` <label class="course-option" for="course%s">
                 <input type="checkbox" id="course%s" name="courses" value="%s" class="hidden-checkbox">
                 <div class="checkmark">✓</div>
                 <div class="course-title">%s</div>
-            </label>`, course.Name, course.ID, course.Name, course.Name)
+            </label>`, course.ID, course.ID, name, name)
 	}
 
 	courseSelectorHTMLByte = []byte(courseSelectorHTMLEnd)

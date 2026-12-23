@@ -47,15 +47,6 @@ func corValidator(s string) error {
 	return nil
 }
 
-func dirValidator(s string) error {
-	// The directory should be a string of less than 40 characters
-	if len(s) > 40 {
-		return fmt.Errorf("directory is too long")
-	}
-
-	return nil
-}
-
 func initialModel(dirStr *string, cores int) model {
 	var inputs []textinput.Model = make([]textinput.Model, 2)
 	focusAlreadySet := false
@@ -64,7 +55,6 @@ func initialModel(dirStr *string, cores int) model {
 	// Directory input setup
 	inputs[dirIota] = textinput.New()
 	inputs[dirIota].Placeholder = "(current directory)"
-	inputs[dirIota].CharLimit = 40
 	inputs[dirIota].Width = 30
 	inputs[dirIota].Prompt = ""
 	if *dirStr != "" {
@@ -74,7 +64,6 @@ func initialModel(dirStr *string, cores int) model {
 		focusAlreadySet = true
 		focusedResult = 0
 	}
-	inputs[dirIota].Validate = dirValidator
 
 	// Cores input setup
 	inputs[corIota] = textinput.New()

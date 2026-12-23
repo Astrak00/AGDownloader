@@ -54,7 +54,7 @@ func saveToken(token string) {
 	}
 
 	// We save the token to a file to be able to read it in future executions
-	err := os.WriteFile(types.TokenDir, []byte(token), 0644)
+	err := os.WriteFile(types.TokenDir, []byte(token), 0600)
 	if err != nil {
 		log.Fatal("Error saving the token to a file", err)
 	}

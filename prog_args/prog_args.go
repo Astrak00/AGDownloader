@@ -32,7 +32,7 @@ It defines and processes the following flags:
 
 -p: Number of cores to be used while downloading. Default is 0.
 
---fast: If set, MaxGoroutines will be set to the number of files for fastest downloading.
+--fast: If set, as many simultaneous downloads as possible will be used, up to types.MaxConnections.
 
 --courses: A list of course IDs or names to be downloaded, enclosed in quotes and separated by spaces. "all" downloads all courses.
 It validates the token and adjusts the number of cores if the fast flag is set.
@@ -44,11 +44,12 @@ func ParseCLIArgs() types.ProgramArgs {
 	token := pflag.String("token", "", "Aula Global user security token 'aulaglobalmovil'")
 	dir := pflag.String("dir", "", "Directory where you want to save the files")
 	cores := pflag.Int("p", 0, "Number of cores to be used while downloading")
-	fast := pflag.Bool("fast", false, "Set MaxGoroutines to the number of files for fastest downloading")
+	fast := pflag.Bool("fast", false, "Use as many simultaneous downloads as possible")
 	webUI := pflag.Bool("web", false, "Select the courses using the web interface")
 	timeline := pflag.Bool("timeline", false, "Fetch all courses (current, past, and future) using timeline classification API")
 	include := pflag.StringSlice("include", []string{}, "Only download files with these extensions (e.g., pdf,pptx). Separate the extensions with commas")
 	exclude := pflag.StringSlice("exclude", []string{}, "Do not download files with these extensions (e.g., mkv,mp4). Separate the extensions with commas")
+	force := pflag.Bool("force", false, "Download again the files that are already in the directory")
 	var courses []string
 	pflag.StringSliceVar(&courses, "courses", []string{}, "Ids or names of the courses to be downloaded, enclosed in \", separated by spaces. \n\"all\" downloads all courses")
 
@@ -82,6 +83,7 @@ func ParseCLIArgs() types.ProgramArgs {
 		Timeline:           *timeline,
 		IncludedExtensions: *include,
 		ExcludedExtensions: *exclude,
+		Force:              *force,
 	}
 }
 
@@ -113,15 +115,7 @@ func PromptMissingArgs(arguments types.ProgramArgs) types.ProgramArgs {
 		coresObtained = 1
 	}
 
-	return types.ProgramArgs{
-		Language:           arguments.Language,
-		UserToken:          arguments.UserToken,
-		DirPath:            dirObtained,
-		MaxGoroutines:      coresObtained,
-		CoursesList:        arguments.CoursesList,
-		WebUI:              arguments.WebUI,
-		Timeline:           arguments.Timeline,
-		IncludedExtensions: arguments.IncludedExtensions,
-		ExcludedExtensions: arguments.ExcludedExtensions,
-	}
+	arguments.DirPath = dirObtained
+	arguments.MaxGoroutines = coresObtained
+	return arguments
 }

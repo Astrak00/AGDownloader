@@ -1,6 +1,7 @@
 package files
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/Astrak00/AGDownloader/types"
@@ -50,5 +51,30 @@ func TestNewExtensionSetNormalizesUserInput(t *testing.T) {
 	}
 	if len(set) != 4 {
 		t.Errorf("set = %v, want 4 extensions", set)
+	}
+}
+
+func TestMakePathsUnique(t *testing.T) {
+	files := []types.FileStore{
+		{Dir: "course/section/index.html", ModuleName: "First"},
+		{Dir: "course/section/index.html", ModuleName: "Second/part"},
+		{Dir: "course/section/INDEX.html", ModuleName: "Second-part"},
+		{Dir: "course/section/index.html", ModuleName: ".."},
+		{Dir: "course/section/other.pdf", ModuleName: "Third"},
+		{Dir: "course/section/other.pdf", ModuleName: "other.pdf"},
+	}
+	want := []string{
+		"course/section/index.html",
+		"course/section/Second-part/index.html",
+		"course/section/Second-part/INDEX (2).html",
+		"course/section/index (2).html",
+		"course/section/other.pdf",
+		"course/section/other (2).pdf",
+	}
+	makePathsUnique(files)
+	for i := range files {
+		if got := filepath.ToSlash(files[i].Dir); got != want[i] {
+			t.Errorf("path %d = %q, want %q", i, got, want[i])
+		}
 	}
 }
