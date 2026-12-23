@@ -3,13 +3,18 @@ package webui
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/Astrak00/AGDownloader/types"
 )
 
 // AskForCookieWeb attempts to obtain the MoodleSessionag cookie automatically using Chrome,
@@ -48,6 +53,13 @@ func getCookieWithChrome() (string, error) {
 		chromedp.Flag("no-default-browser-check", true),
 		chromedp.WindowSize(1200, 800),
 	)
+
+	if runtime.GOOS == "windows" {
+		// chromedp does not look for Edge
+		if path := findWindowsBrowser(); path != "" {
+			opts = append(opts, chromedp.ExecPath(path))
+		}
+	}
 
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
@@ -146,9 +158,7 @@ func getCookieWithChrome() (string, error) {
 			}
 
 			// Check if we're logged in (on main page, not login page)
-			if currentURL == "http://aulaglobal.uc3m.es" &&
-				!strings.Contains(currentURL, "/login/") &&
-				!strings.Contains(currentURL, "sso.uc3m.es") {
+			if isLoggedInPage(currentURL) {
 				for _, cookie := range cookies {
 					if cookie.Name == "MoodleSessionag" && cookie.Value != "" {
 						fmt.Println("Cookie captured successfully!")
@@ -164,6 +174,35 @@ func getCookieWithChrome() (string, error) {
 			return "", ctx.Err()
 		}
 	}
+}
+
+// isLoggedInPage checks if the page is one that AulaGlobal only shows after logging in.
+// Without a session, every page redirects to /login/, and /auth/ is used while the login is in progress
+func isLoggedInPage(address string) bool {
+	parsed, err := url.Parse(address)
+	return err == nil && parsed.Hostname() == types.Domain &&
+		!strings.HasPrefix(parsed.Path, "/login/") && !strings.HasPrefix(parsed.Path, "/auth/")
+}
+
+// findWindowsBrowser returns the path of Chrome, Chromium or Edge, which are not in the PATH on Windows
+func findWindowsBrowser() string {
+	for _, browser := range []string{
+		`Google\Chrome\Application\chrome.exe`,
+		`Chromium\Application\chrome.exe`,
+		`Microsoft\Edge\Application\msedge.exe`,
+	} {
+		for _, variable := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+			folder := os.Getenv(variable)
+			if folder == "" {
+				continue
+			}
+			path := filepath.Join(folder, browser)
+			if _, err := os.Stat(path); err == nil {
+				return path
+			}
+		}
+	}
+	return ""
 }
 
 // isChromeAvailable checks if Chrome or Chromium is available on the system
@@ -182,6 +221,10 @@ func isChromeAvailable() bool {
 		if _, err := exec.LookPath(browser); err == nil {
 			return true
 		}
+	}
+
+	if runtime.GOOS == "windows" {
+		return findWindowsBrowser() != ""
 	}
 
 	// On macOS, also check the standard Chrome location
