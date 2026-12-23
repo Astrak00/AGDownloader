@@ -174,10 +174,6 @@ func catalogFiles(courseName string, token string, files []types.File, dirPath s
 }
 
 func shouldDownload(fileName string, includeMap *types.FileIncludeExcludeMap, excludeMap *types.FileIncludeExcludeMap) bool {
-	if len(*includeMap) == 0 {
-		return true
-	}
-
 	ext := strings.ToLower(filepath.Ext(fileName))
 	if len(ext) > 0 && ext[0] == '.' {
 		ext = ext[1:]

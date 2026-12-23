@@ -12,12 +12,13 @@ import (
 
 const URLToken = "https://aulaglobal.uc3m.es/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=82.93261629596182&urlscheme=moodlemobile"
 
+var tokenURL = URLToken
+
 func CookieToToken(cookie string) string {
 	// This function will convert the cookie to the token
-	_, err := getToken(cookie)
+	token, err := getToken(cookie)
 	if err == nil {
-		fmt.Println("Error:", err)
-		return ""
+		return token
 	}
 	token, shouldNotReturn := extractTokenFromError(err)
 	if shouldNotReturn {
@@ -29,7 +30,7 @@ func CookieToToken(cookie string) string {
 func getToken(cookie string) (string, error) {
 	// Set the URL and headers
 	client := &http.Client{}
-	req, err := http.NewRequest("GET", URLToken, nil)
+	req, err := http.NewRequest("GET", tokenURL, nil)
 	if err != nil {
 		return "", err
 	}

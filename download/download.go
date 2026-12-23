@@ -220,6 +220,10 @@ func downloadFile(fileStore types.FileStore) error {
 		}
 	}(resp.Body)
 
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("error downloading the file: unexpected HTTP status %d", resp.StatusCode)
+	}
+
 	dir := filepath.Dir(fileStore.Dir)
 	if err := os.MkdirAll(dir, os.ModePerm); err != nil {
 		return fmt.Errorf("error creating the directory: %v", err)
