@@ -26,12 +26,13 @@ import (
 )
 
 const (
-	maxRetries      = 3
-	refreshInterval = 200 * time.Millisecond
-	barWidth        = 30
-	maxShownErrors  = 5
-	bytesPerMB      = 1e6
-	partialSuffix   = ".part" // Extension of the files that are being downloaded
+	maxRetries        = 3
+	refreshInterval   = 200 * time.Millisecond
+	barWidth          = 30
+	minTimeToEstimate = 3 * time.Second
+	maxShownErrors    = 5
+	bytesPerMB        = 1e6
+	partialSuffix     = ".part" // Extension of the files that are being downloaded
 )
 
 // initialBackoff is the time before the first retry. It is doubled on each of the following ones
@@ -134,14 +135,19 @@ func (m model) View() string {
 	bar := fmt.Sprintf("%s%s %.1f%%", filledBar, emptyBar, m.progress()*100)
 
 	downloadedMB := float64(m.downloadedBytes.Load()) / bytesPerMB
-	speed := downloadedMB / max(time.Since(m.startTime).Seconds(), 0.001)
+	elapsed := time.Since(m.startTime)
+	speed := downloadedMB / max(elapsed.Seconds(), 0.001)
+	finished := m.done || m.cancelled
+	timeLeft := ""
+	if !finished {
+		timeLeft = remainingTime(elapsed, m.downloadedBytes.Load(), m.totalBytes)
+	}
 
 	view := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#FFFFFF")).
-		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d (%.1f MB, %.1f MB/s)\n",
-			bar, m.completedFiles, m.totalFiles, downloadedMB, speed))
+		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d (%.1f MB, %.1f MB/s%s)\n",
+			bar, m.completedFiles, m.totalFiles, downloadedMB, speed, timeLeft))
 
-	finished := m.done || m.cancelled
 	if m.currentFile != "" && !finished {
 		view += lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#FF8C00")).
@@ -166,6 +172,15 @@ func (m model) View() string {
 	return view
 }
 
+// remainingTime estimates the time left from the average speed. It is empty until there is enough data to estimate it
+func remainingTime(elapsed time.Duration, downloaded int64, total int64) string {
+	if elapsed < minTimeToEstimate || downloaded <= 0 || downloaded >= total {
+		return ""
+	}
+	left := time.Duration(float64(elapsed) * float64(total-downloaded) / float64(downloaded))
+	return fmt.Sprintf(", %v left", left.Round(time.Second))
+}
+
 type refreshMsg struct{}
 
 type progressMsg struct {
@@ -181,11 +196,12 @@ type errorMsg struct {
 }
 
 // DownloadFiles orchestrates the file downloads and displays progress using Bubble Tea.
-// The files that are already in the directory are skipped, unless force is set
-func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLogger *errorlog.ErrorLogger) {
+// The files that are already in the directory are skipped, unless force is set.
+// Returns the number of files that could not be downloaded
+func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLogger *errorlog.ErrorLogger) int {
 	if len(files) == 0 {
 		color.Red("No files to download\n")
-		return
+		return 0
 	}
 
 	pending := files
@@ -196,7 +212,7 @@ func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLo
 		}
 		if len(pending) == 0 {
 			color.Green("Everything is up to date\n")
-			return
+			return 0
 		}
 	}
 
@@ -244,6 +260,7 @@ func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLo
 	default:
 		color.Green("Download completed successfully \n")
 	}
+	return len(result.errs)
 }
 
 // numWorkers returns the simultaneous downloads to use. Values lower than 1 mean as many as possible
@@ -299,6 +316,10 @@ func pendingFiles(files []types.FileStore) []types.FileStore {
 }
 
 func isDownloaded(file types.FileStore) bool {
+	if file.Content != nil {
+		saved, err := os.ReadFile(file.Dir)
+		return err == nil && bytes.Equal(saved, file.Content)
+	}
 	info, err := os.Stat(file.Dir)
 	// Without a known size, it is not possible to know if the file is complete
 	return err == nil && info.Mode().IsRegular() && file.Size > 0 && info.Size() == file.Size &&
@@ -366,9 +387,11 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// downloadFile saves the file with a temporary name until it is complete, so an interrupted
-// download never leaves an incomplete file that looks correct
-func downloadFile(ctx context.Context, file types.FileStore, downloadedBytes *atomic.Int64) (err error) {
+func downloadFile(ctx context.Context, file types.FileStore, downloadedBytes *atomic.Int64) error {
+	if file.Content != nil {
+		return saveFile(file, bytes.NewReader(file.Content), downloadedBytes)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, file.FileURL, nil)
 	if err != nil {
 		return permanentError{errors.New("error downloading the file: invalid URL")}
@@ -386,7 +409,12 @@ func downloadFile(ctx context.Context, file types.FileStore, downloadedBytes *at
 	if err != nil {
 		return fmt.Errorf("error downloading the file: %w", err)
 	}
+	return saveFile(file, body, downloadedBytes)
+}
 
+// saveFile writes the file with a temporary name until it is complete, so an interrupted
+// download never leaves an incomplete file that looks correct
+func saveFile(file types.FileStore, body io.Reader, downloadedBytes *atomic.Int64) error {
 	if err := os.MkdirAll(filepath.Dir(file.Dir), os.ModePerm); err != nil {
 		return permanentError{fmt.Errorf("error creating the directory: %w", err)}
 	}

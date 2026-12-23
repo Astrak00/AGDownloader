@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -112,6 +113,26 @@ func TestListAllResourcesKeepsGoodCourses(t *testing.T) {
 	for _, err := range errs {
 		if strings.Contains(err.Error(), "SECRET") {
 			t.Errorf("error includes the token: %v", err)
+		}
+	}
+}
+
+func TestSectionNames(t *testing.T) {
+	useFakeAulaGlobal(t, func(string, map[string][]string) (string, error) {
+		section := func(name, summary string) string {
+			return fmt.Sprintf(`{"name":%q,"summary":%q,"modules":[{"name":"m","contents":[{"type":"file","filename":"a.pdf","fileurl":"https://x/a?b=1"}]}]}`, name, summary)
+		}
+		return "[" + strings.Join([]string{
+			section("General", ""), section("Tema 1", "<p>Intro</p>"), section("Tema 2", "<p>&nbsp;</p>"), section("Tema 3", strings.Repeat("text ", 100)),
+		}, ",") + "]", nil
+	})
+	found, errs := files.ListAllResources([]types.Course{{Name: "C", ID: "1"}}, "token", "", nil, nil, nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for i, want := range []string{"C/a.pdf", "C/Intro/a.pdf", "C/Tema 2/a.pdf", "C/Tema 3/a.pdf"} {
+		if got := filepath.ToSlash(found[i].Dir); got != want {
+			t.Errorf("path = %q, want %q", got, want)
 		}
 	}
 }

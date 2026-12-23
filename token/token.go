@@ -1,9 +1,11 @@
 package token
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Astrak00/AGDownloader/cookies"
@@ -11,24 +13,44 @@ import (
 	webui "github.com/Astrak00/AGDownloader/webUI"
 )
 
-// ObtainToken gets the token from the saved file from a previous execution or asks the user for it
-// and saves it to a file.
-// Returns the token and whether it comes from the saved file, in which case it may have expired.
+// ObtainToken gets the token saved by a previous execution or asks the user for it and saves it.
+// Returns the token and whether it was already saved, in which case it may have expired.
 func ObtainToken() (string, bool) {
+	path := tokenPath()
+	if token := readToken(path); token != "" {
+		return token, true
+	}
 
-	// Check if the token is stored in a local file to prevent unecessary request
-	if _, err := os.Stat(types.TokenDir); err == nil {
-		data, err := os.ReadFile(types.TokenDir)
-		if err != nil {
-			log.Fatalf("Error reading file%v: %v\n", types.TokenDir, err)
+	// Previous versions saved the token in the current directory
+	if token := readToken(types.TokenFile); token != "" {
+		if path != types.TokenFile {
+			saveToken(token)
 		}
-		//fmt.Println("Token token loaded from", types.TokenDir)
-		if token := strings.TrimSpace(string(data)); token != "" {
-			return token, true
-		}
+		return token, true
 	}
 
 	return RequestToken(), false
+}
+
+// tokenPath returns the file where the token is saved, which is the same wherever the program is executed
+func tokenPath() string {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return types.TokenFile
+	}
+	return filepath.Join(configDir, "AGDownloader", types.TokenFile)
+}
+
+// readToken returns the token saved in the file, or an empty string if there is none
+func readToken(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("Error reading the saved token: %v\n", err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // RequestToken asks the user to log in and saves the new token, replacing the saved one if there was any.
@@ -47,16 +69,21 @@ func RequestToken() string {
 	return token
 }
 
-// saveToken saves the token to a file names types.TokenDir (aulaglobal-token)
+// saveToken saves the token to be able to read it in future executions
 func saveToken(token string) {
 	if token == "" {
 		return
 	}
 
-	// We save the token to a file to be able to read it in future executions
-	err := os.WriteFile(types.TokenDir, []byte(token), 0600)
-	if err != nil {
-		log.Fatal("Error saving the token to a file", err)
+	path := tokenPath()
+	err := os.MkdirAll(filepath.Dir(path), 0700)
+	if err == nil {
+		err = os.WriteFile(path, []byte(token), 0600)
 	}
-	fmt.Println("Token saved to", types.TokenDir)
+	if err != nil {
+		// The token can still be used in this execution
+		log.Printf("Error saving the token: %v\n", err)
+		return
+	}
+	fmt.Println("Token saved to", path)
 }

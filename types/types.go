@@ -10,7 +10,7 @@ const (
 	Domain     = "aulaglobal.uc3m.es"
 	Webservice = "/webservice/rest/server.php"
 	Service    = "aulaglobal_mobile"
-	TokenDir   = "aulaglobal-token"
+	TokenFile  = "aulaglobal-token"
 )
 
 type ProgramArgs struct {
@@ -85,6 +85,7 @@ type FileStore struct {
 	ModuleName   string
 	Size         int64
 	TimeModified int64
+	Content      []byte // Content of the files created by the program, that are not downloaded
 }
 
 type UserInfo struct {

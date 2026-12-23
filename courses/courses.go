@@ -3,16 +3,12 @@ package courses
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/fatih/color"
 
 	types "github.com/Astrak00/AGDownloader/types"
@@ -228,10 +224,17 @@ func extractCourseNameFromFullDisplay(fullDisplay string, lang int) string {
 func SelectCoursesInteractive(language int, selectedCourses []string, courses types.Courses) []types.Course {
 	if len(selectedCourses) == 0 {
 		// Use our Bubble Tea-based checkboxes
-		selected := checkboxesCourses("Select the courses you want to download\n", courses.GetCoursesName())
+		selected := checkboxesCourses("Select the courses you want to download", courses.GetCoursesName())
 		return filterCourses(courses, func(i int) bool { return selected[i] })
 	}
 	return matchCourses(selectedCourses, courses)
+}
+
+var accentRemover = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u")
+
+// normalize allows to search ignoring the case and the accents
+func normalize(text string) string {
+	return accentRemover.Replace(strings.ToLower(text))
 }
 
 func filterCourses(courses types.Courses, keep func(index int) bool) []types.Course {
@@ -259,9 +262,9 @@ func matchCourses(searches []string, courses types.Courses) []types.Course {
 	// Selects the courses with the text in their name and returns if there were any
 	selectContaining := func(text string) bool {
 		found := false
-		lowerText := strings.ToLower(text)
+		searchText := normalize(text)
 		for i, course := range courses {
-			if strings.Contains(strings.ToLower(course.Name), lowerText) {
+			if strings.Contains(normalize(course.Name), searchText) {
 				selected[i] = true
 				found = true
 			}
@@ -290,174 +293,4 @@ func matchCourses(searches []string, courses types.Courses) []types.Course {
 		}
 	}
 	return filterCourses(courses, func(i int) bool { return selected[i] })
-}
-
-// checkboxesCourses uses Bubble Tea to allow the user to interactively
-// select items by pressing up/down to move and space to toggle selection.
-func checkboxesCourses(label string, opts []string) map[int]bool {
-	m := initialModel(label, opts)
-
-	// Run the Bubble Tea program
-	p := tea.NewProgram(m)
-	finalModel, err := p.Run()
-	if err != nil {
-		fmt.Println("Error running Bubble Tea program:", err)
-		os.Exit(1)
-	}
-
-	// Extract the selected items
-	if mFinal, ok := finalModel.(model); ok {
-		if mFinal.cancelled {
-			os.Exit(0)
-		}
-		return mFinal.selected
-	}
-	return nil
-}
-
-// ----------------------------------------------------
-// Below is a minimal Bubble Tea model for multi-select
-// ----------------------------------------------------
-type model struct {
-	label     string
-	cursor    int          // which item is currently highlighted
-	items     []string     // all course names
-	selected  map[int]bool // track selected items by index
-	done      bool         // signals we've pressed Enter
-	cancelled bool         // signals we've pressed Quit
-	viewport  viewport.Model
-	keymap    keymap
-}
-
-// Define key bindings we care about
-type keymap struct {
-	Up    key.Binding
-	Down  key.Binding
-	Space key.Binding
-	Enter key.Binding
-	Quit  key.Binding
-	All   key.Binding
-	None  key.Binding
-}
-
-// initialModel sets up the model with defaults
-func initialModel(label string, items []string) model {
-	m := model{
-		label:    label,
-		items:    items,
-		selected: make(map[int]bool),
-		cursor:   0,
-		keymap: keymap{
-			Up: key.NewBinding(
-				key.WithKeys("up", "k"),
-				key.WithHelp("↑/k", "move up"),
-			),
-			Down: key.NewBinding(
-				key.WithKeys("down", "j"),
-				key.WithHelp("↓/j", "move down"),
-			),
-			Space: key.NewBinding(
-				key.WithKeys(" "),
-				key.WithHelp("space", "toggle selection"),
-			),
-			Enter: key.NewBinding(
-				key.WithKeys("enter"),
-				key.WithHelp("enter", "confirm selection"),
-			),
-			Quit: key.NewBinding(
-				key.WithKeys("q", "ctrl+c"),
-				key.WithHelp("q/ctrl+c", "quit"),
-			),
-			All: key.NewBinding(
-				key.WithKeys("*", "right"),
-				key.WithHelp("*", "select all"),
-			),
-			None: key.NewBinding(
-				key.WithKeys("0", "left"),
-				key.WithHelp("0", "select none"),
-			),
-		},
-	}
-
-	m.viewport = viewport.New(0, 0)
-	return m
-}
-
-// Init is called when the program starts. We don't need to do anything here.
-func (m model) Init() tea.Cmd {
-	return nil
-}
-
-// Update handles incoming messages (keypresses, window size changes, etc.)
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-
-	case tea.KeyMsg:
-		switch {
-		// Move cursor up
-		case key.Matches(msg, m.keymap.Up):
-			if m.cursor > 0 {
-				m.cursor--
-			}
-		// Move cursor down
-		case key.Matches(msg, m.keymap.Down):
-			if m.cursor < len(m.items)-1 {
-				m.cursor++
-			}
-		// Toggle selection
-		case key.Matches(msg, m.keymap.Space):
-			m.selected[m.cursor] = !m.selected[m.cursor]
-		// Confirm (Enter) -> exit
-		case key.Matches(msg, m.keymap.Enter):
-			m.done = true
-			return m, tea.Quit
-		// Quit
-		case key.Matches(msg, m.keymap.Quit):
-			m.cancelled = true
-			return m, tea.Quit
-
-		case key.Matches(msg, m.keymap.All):
-			for i := range m.items {
-				m.selected[i] = true
-			}
-		case key.Matches(msg, m.keymap.None):
-			for i := range m.items {
-				m.selected[i] = false
-			}
-		}
-
-	case tea.WindowSizeMsg:
-		// If the window resizes, update viewport size
-		m.viewport.Width = msg.Width
-		m.viewport.Height = msg.Height
-	}
-
-	return m, nil
-}
-
-// View renders the UI each time Update is called.
-func (m model) View() string {
-	if m.done {
-		// Once done, just return. Program will quit, returning to checkboxesCourses.
-		return ""
-	}
-
-	s := m.label + "\n"
-
-	for i, choice := range m.items {
-		cursor := " " // no cursor
-		if m.cursor == i {
-			cursor = ">" // highlight the current line
-		}
-
-		checked := " " // not selected
-		if m.selected[i] {
-			checked = "x"
-		}
-
-		// [ ] or [x], plus cursor arrow, plus the course name
-		s += fmt.Sprintf("%s [%s] %s\n", cursor, checked, choice)
-	}
-	s += "\n(↑/↓ or k/j to navigate, space to toggle, enter to confirm, q to quit)\n(*/→ to select all, ←/0 to select none)"
-	return s
 }

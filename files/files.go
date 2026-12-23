@@ -14,6 +14,9 @@ import (
 	types "github.com/Astrak00/AGDownloader/types"
 )
 
+// maxSectionNameLength is the maximum length in bytes of the name of a section. File systems usually allow 255
+const maxSectionNameLength = 200
+
 // maxListingRequests limits the courses listed at the same time
 const maxListingRequests = 16
 
@@ -83,7 +86,7 @@ func makePathsUnique(files []types.FileStore) {
 
 // Parses the course for available files and returns the ones to be downloaded
 func processCourse(course types.Course, userToken string, dirPath string, includeMap types.FileIncludeExcludeMap, excludeMap types.FileIncludeExcludeMap, errLogger *errorlog.ErrorLogger) ([]types.FileStore, error) {
-	files, err := getCourseContent(userToken, course.ID)
+	files, links, err := getCourseContent(userToken, course.ID)
 	if err != nil {
 		// Log error to file
 		if errLogger != nil {
@@ -103,7 +106,12 @@ func processCourse(course types.Course, userToken string, dirPath string, includ
 
 	// Replace the "/" in the course name to avoid creating subdirectories
 	courseName := strings.ReplaceAll(course.Name, "/", "-")
-	return catalogFiles(courseName, userToken, files, dirPath, includeMap, excludeMap), nil
+	filesToDownload := catalogFiles(courseName, userToken, files, dirPath, includeMap, excludeMap)
+	if len(links) > 0 && shouldDownload(linksFileName, includeMap, excludeMap) {
+		// It is the last one, so a course file with the same name keeps its path
+		filesToDownload = append(filesToDownload, linksFile(course.Name, links, filepath.Join(dirPath, courseName)))
+	}
+	return filesToDownload, nil
 }
 
 func sanitizePath(path string) string {
@@ -120,26 +128,27 @@ func sanitizePath(path string) string {
 	return path
 }
 
-// Parses the course and returns the files of type "file"
+// Parses the course and returns the files of type "file" and the links to other web pages
 // Fetches the course content from the moodle API
 // Scrapes the file names, urls and types with regex
-func getCourseContent(token, courseID string) ([]types.File, error) {
+func getCourseContent(token, courseID string) ([]types.File, []link, error) {
 	url := fmt.Sprintf("https://%s%s?wstoken=%s&wsfunction=core_course_get_contents&moodlewsrestformat=json&courseid=%s", types.Domain, types.Webservice, token, courseID)
 	// Get the json from the URL
 	jsonData, err := types.GetJson(url)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Parse the json
 	var courseParsed types.WebCourse
 	err = json.Unmarshal(jsonData, &courseParsed)
 	if err != nil {
-		return nil, fmt.Errorf("error parsing the course content: %w", err)
+		return nil, nil, fmt.Errorf("error parsing the course content: %w", err)
 	}
 
 	// Get the names, urls and types of the files
 	filesPresentInCourse := make([]types.File, 0)
+	var links []link
 	for _, course := range courseParsed {
 		if len(course.Modules) == 0 {
 			continue
@@ -155,7 +164,10 @@ func getCourseContent(token, courseID string) ([]types.File, error) {
 
 		if strings.HasPrefix(sectionName, "Topic ") || strings.HasPrefix(sectionName, "Tema ") { // TODO: use one or the other depending on the current language
 			// the section has a generic name, search the name in the summary
-			sectionName = removeTags(course.Summary)
+			// or keep the generic one if there is no summary, or it is a text too long to be the name of a folder
+			if summary := removeTags(course.Summary); summary != "" && len(summary) <= maxSectionNameLength {
+				sectionName = summary
+			}
 		}
 
 		if runtime.GOOS == "windows" {
@@ -178,6 +190,8 @@ func getCourseContent(token, courseID string) ([]types.File, error) {
 						Size:         content.Filesize,
 						TimeModified: content.Timemodified,
 					})
+				case "url":
+					links = append(links, link{section: course.Name, name: module.Name, url: content.Fileurl})
 				default:
 					continue
 				}
@@ -185,7 +199,7 @@ func getCourseContent(token, courseID string) ([]types.File, error) {
 		}
 	}
 
-	return filesPresentInCourse, nil
+	return filesPresentInCourse, links, nil
 }
 
 func removeTags(s string) string {

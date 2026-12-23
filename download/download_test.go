@@ -249,3 +249,35 @@ func TestNumWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesWithContentAreSavedOnlyWhenTheyChange(t *testing.T) {
+	file := types.FileStore{Dir: filepath.Join(t.TempDir(), "links.html"), Content: []byte("one"), Size: 3}
+	save := func() {
+		t.Helper()
+		if err := downloadFile(context.Background(), file, &atomic.Int64{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if isDownloaded(file) {
+		t.Fatal("expected the file to be pending")
+	}
+	save()
+	if !isDownloaded(file) {
+		t.Fatal("expected the file to be up to date")
+	}
+	file.Content = []byte("two") // Same size
+	if isDownloaded(file) {
+		t.Fatal("expected the modified file to be pending")
+	}
+}
+
+func TestRemainingTime(t *testing.T) {
+	if got := remainingTime(10*time.Second, 25, 100); got != ", 30s left" {
+		t.Errorf("remaining time = %q", got)
+	}
+	for _, got := range []string{remainingTime(time.Second, 25, 100), remainingTime(10*time.Second, 0, 100), remainingTime(10*time.Second, 100, 100)} {
+		if got != "" {
+			t.Errorf("remaining time = %q, want none", got)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 
 	types "github.com/Astrak00/AGDownloader/types"
 	tea "github.com/charmbracelet/bubbletea"
@@ -30,12 +31,12 @@ It defines and processes the following flags:
 
 --dir: Directory where the files will be saved.
 
--p: Number of cores to be used while downloading. Default is 0.
+--p: Number of simultaneous downloads. Default is types.DefaultConnections.
 
 --fast: If set, as many simultaneous downloads as possible will be used, up to types.MaxConnections.
 
 --courses: A list of course IDs or names to be downloaded, enclosed in quotes and separated by spaces. "all" downloads all courses.
-It validates the token and adjusts the number of cores if the fast flag is set.
+It validates the token and adjusts the number of simultaneous downloads if the fast flag is set.
 
 Returns a ProgramArgs struct containing the parsed values.
 */
@@ -43,7 +44,7 @@ func ParseCLIArgs() types.ProgramArgs {
 	languageStr := pflag.String("l", "ES", "Language of the course names: ES (Español) or EN (English)")
 	token := pflag.String("token", "", "Aula Global user security token 'aulaglobalmovil'")
 	dir := pflag.String("dir", "", "Directory where you want to save the files")
-	cores := pflag.Int("p", 0, "Number of cores to be used while downloading")
+	cores := pflag.Int("p", 0, fmt.Sprintf("Number of simultaneous downloads, up to %d (default %d)", types.MaxConnections, types.DefaultConnections))
 	fast := pflag.Bool("fast", false, "Use as many simultaneous downloads as possible")
 	webUI := pflag.Bool("web", false, "Select the courses using the web interface")
 	timeline := pflag.Bool("timeline", false, "Fetch all courses (current, past, and future) using timeline classification API")
@@ -56,10 +57,13 @@ func ParseCLIArgs() types.ProgramArgs {
 	pflag.Parse()
 
 	var language int
-	switch *languageStr {
+	switch strings.ToUpper(*languageStr) {
 	case "ES":
 		language = 1
+	case "EN":
+		language = 2
 	default:
+		log.Printf("Unknown language %q, using English. The options are ES and EN\n", *languageStr)
 		language = 2
 	}
 
@@ -71,6 +75,9 @@ func ParseCLIArgs() types.ProgramArgs {
 
 	if *fast {
 		*cores = -1
+	} else if *cores == 0 && *dir != "" {
+		// With the directory there is nothing important left to ask
+		*cores = types.DefaultConnections
 	}
 
 	return types.ProgramArgs{
@@ -88,7 +95,7 @@ func ParseCLIArgs() types.ProgramArgs {
 }
 
 // Ask the user in an interactive way for the missing arguments.
-// The user will be prompted for the directory path and the number of cores to use.
+// The user will be prompted for the directory path and the number of simultaneous downloads.
 // Returns a ProgramArgs struct with the obtained values.
 func PromptMissingArgs(arguments types.ProgramArgs) types.ProgramArgs {
 
@@ -111,8 +118,8 @@ func PromptMissingArgs(arguments types.ProgramArgs) types.ProgramArgs {
 	coresInput := finalModel.(model).inputs[corIota].Value()
 	coresObtained, err := strconv.Atoi(coresInput)
 	if err != nil {
-		log.Default().Printf("Error converting cores input to integer: %v. Using 1 core instead", err)
-		coresObtained = 1
+		log.Default().Printf("Invalid number of downloads: %v. Using %d instead", err, types.DefaultConnections)
+		coresObtained = types.DefaultConnections
 	}
 
 	arguments.DirPath = dirObtained

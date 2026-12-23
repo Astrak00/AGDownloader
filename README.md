@@ -34,7 +34,13 @@ In order for the application to retrieve the data from AulaGlobal, you must log 
 
 Currently, you can't obtain the token through the website. Fortunately, there are other ways, like obtaining it through the session cookie, or inspecting the requests made by the mobile application.
 
-The easiest way is through the cookie. The program will guide you through the process, and save the token in the `aulaglobal-token` file.
+The easiest way is through the cookie. The program will guide you through the process, and save the token in the `aulaglobal-token` file, in the `AGDownloader` folder of your user configuration:
+
+- Windows: `%AppData%\AGDownloader`
+- macOS: `~/Library/Application Support/AGDownloader`
+- Linux: `~/.config/AGDownloader`
+
+If there is no saved token there, an `aulaglobal-token` file in the current directory is also accepted.
 
 <details>
   <summary>Obtaining the cookie 🍪</summary>
@@ -77,7 +83,7 @@ Usage of ./AGDownloader:
       --force             Download again the files that are already in the directory
       --include strings   Only download files with these extensions (e.g., pdf,pptx). Separate the extensions with commas
       --l string          Language of the course names: ES (Español) or EN (English) (default "ES")
-      --p int             Number of cores to be used while downloading
+      --p int             Number of simultaneous downloads, up to 50 (default 8)
       --timeline          Fetch all courses (current, past, and future) using timeline classification API
       --token string      Aula Global user security token 'aulaglobalmovil'
       --web               Select the courses using the web interface
@@ -89,7 +95,7 @@ This is an example of a full command:
 ./AGDownloader --token aaaa1111bbbb2222cccc3333dddd4444 --dir download_files --p 5 --courses "Inteligencia Distribuidos 123445"
 ```
 
-This program will run with the secret token `aaaa1111bbbb2222cccc3333dddd4444`, in the `download_files` sub-folder, using 5 cores, and downloading all courses that contain the words "Inteligencia" or "Distribuidos" in their name, or the course with the ID `123445`.
+This program will run with the secret token `aaaa1111bbbb2222cccc3333dddd4444`, in the `download_files` sub-folder, with 5 simultaneous downloads, and downloading all courses that contain the words "Inteligencia" or "Distribuidos" in their name, or the course with the ID `123445`.
 
 #### Web
 
@@ -116,6 +122,8 @@ This parameter will download all the courses that contain the words "Ingeniería
 
 When several courses have the same name, their ID is added to it to tell them apart.
 
+The links to other web pages are saved in a `links.html` file in the folder of each course.
+
 #### Directory
 
 You can specify the directory where you want to save the files by using the `--dir` parameter. You must specify the path to the directory where you want to save the files. If you want to download the files in the same directory where the program is being run, you can put a dot.
@@ -124,12 +132,12 @@ You can specify the directory where you want to save the files by using the `--d
 ./AGDownload --dir .
 ```
 
-#### Cores
+#### Simultaneous downloads
 
-You can specify the number of cores you want to use while downloading the files by using the `--p` parameter. If it is not specified, the program will ask for it, suggesting half of the cores of your computer. The maximum is 50.
+You can specify how many files are downloaded at the same time by using the `--p` parameter. The default value is 8 and the maximum is 50. Using more is not always faster, as the speed is usually limited by the network.
 
 ```
-./AGDownload --p 8
+./AGDownload --p 4
 ```
 
 You can also specify the `--fast` flag to use the maximum of 50 simultaneous downloads. It may consume more resources.
@@ -139,6 +147,10 @@ You can also specify the `--fast` flag to use the maximum of 50 simultaneous dow
 If you run the program again with the same directory, only the new or modified files are downloaded. The files whose size is not provided by Aula Global, such as web pages, are always downloaded.
 
 You can use the `--force` flag to download everything again.
+
+#### Exit code
+
+The program finishes with the code 1 if any course or file could not be found or downloaded, so it can be used in scripts.
 
 ### F.A.Q.
 

@@ -2,12 +2,13 @@ package prog_args
 
 import (
 	"fmt"
-	"runtime"
 	"strconv"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/Astrak00/AGDownloader/types"
 )
 
 type (
@@ -39,10 +40,10 @@ type model struct {
 
 // Validator functions to ensure valid input
 func corValidator(s string) error {
-	// Number of cores should be an integer
+	// Number of downloads should be an integer
 	_, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
-		return fmt.Errorf("the number of cores must be an integer")
+		return fmt.Errorf("the number of downloads must be an integer")
 	}
 	return nil
 }
@@ -68,14 +69,14 @@ func initialModel(dirStr *string, cores int) model {
 	// Cores input setup
 	inputs[corIota] = textinput.New()
 	if cores == 0 {
-		cores = runtime.NumCPU() / 2 // half of the total CPUs
+		cores = types.DefaultConnections
 	}
 	if !focusAlreadySet {
 		inputs[corIota].Focus()
 		focusedResult = 1
 	}
 	inputs[corIota].SetValue(strconv.Itoa(cores))
-	inputs[corIota].Placeholder = "Number of cores to use"
+	inputs[corIota].Placeholder = "Number of downloads"
 	inputs[corIota].CharLimit = 3
 	inputs[corIota].Width = 5
 	inputs[corIota].Prompt = ""
@@ -138,7 +139,7 @@ func (m model) View() string {
 		return ""
 	}
 
-	return fmt.Sprintf(`Input the save directory and number of cores to use (-1 means all cores):
+	return fmt.Sprintf(`Input the save directory and number of simultaneous downloads (-1 means the maximum):
 
  %s   %s
  %s   %s
@@ -146,7 +147,7 @@ func (m model) View() string {
  %s
 `,
 		inputStyle.Width(30).Render("Directory"),
-		inputStyle.Width(5).Render("Cores"),
+		inputStyle.Width(9).Render("Downloads"),
 		m.inputs[dirIota].View(),
 		m.inputs[corIota].View(),
 		continueStyle.Render("Continue (enter)->"),

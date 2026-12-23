@@ -24,6 +24,11 @@ import (
 const maxUserInfoRetries = 3
 
 func main() {
+	os.Exit(run())
+}
+
+// run returns the exit code of the program, 1 if any course or file could not be found or downloaded
+func run() int {
 	// Set up global signal handling
 	go func() {
 		sigChan := make(chan os.Signal, 1)
@@ -103,6 +108,14 @@ func main() {
 		coursesList = c.SelectCoursesInteractive(arguments.Language, arguments.CoursesList, courses)
 	}
 
+	if len(coursesList) == 0 {
+		color.Yellow("No courses selected\n")
+		if len(arguments.CoursesList) > 0 {
+			return 1 // The courses in the arguments were not found
+		}
+		return 0
+	}
+
 	// List all the resources to download
 	fmt.Println("Looking for files in the selected courses...")
 	filesToDownload, listErrors := files.ListAllResources(coursesList, arguments.UserToken, arguments.DirPath, includeMap, excludeMap, errLogger)
@@ -111,7 +124,11 @@ func main() {
 	}
 
 	// Download all the files
-	download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, arguments.Force, errLogger)
+	failedFiles := download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, arguments.Force, errLogger)
+	if failedFiles > 0 || len(listErrors) > 0 {
+		return 1
+	}
+	return 0
 }
 
 // fetchCourses obtains the courses of the user, using the API selected in the arguments

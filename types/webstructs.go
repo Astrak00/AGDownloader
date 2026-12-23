@@ -131,6 +131,10 @@ type TimelineCourses struct {
 // MaxConnections is the maximum number of simultaneous downloads, to avoid overloading AulaGlobal
 const MaxConnections = 50
 
+// DefaultConnections is the number of simultaneous downloads if the user does not choose one. It does not depend on
+// the cores of the computer, as the limit is the network, and using 16 only saved about a second when it was measured
+const DefaultConnections = 8
+
 // HTTPClient is shared by all the requests to AulaGlobal, so the connections are reused.
 // The default client only keeps 2 idle connections per host, opening new ones for most of the files
 var HTTPClient = newHTTPClient()
