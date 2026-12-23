@@ -44,3 +44,30 @@ func TestCookieToTokenReturnsEmptyStringWhenTokenCannotBeParsed(t *testing.T) {
 		t.Fatalf("CookieToToken() = %q, want empty string", got)
 	}
 }
+
+// Moodle redirects to moodlemobile://token=..., which http.Client rejects. The token is obtained from that error
+func TestCookieToTokenReturnsTokenFromFailedRedirect(t *testing.T) {
+	const wantToken = "0123456789abcdef0123456789abcdef"
+	tests := map[string]string{
+		"existing token":                   "siteid:::" + wantToken,
+		"new token includes private token": "siteid:::" + wantToken + ":::privatetoken",
+		"base64 with special characters":   "??>>~~\xff\xfe\xfb:::" + wantToken,
+	}
+	for name, payload := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", "moodlemobile://token="+base64.StdEncoding.EncodeToString([]byte(payload)))
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer server.Close()
+
+			oldTokenURL := tokenURL
+			tokenURL = server.URL
+			defer func() { tokenURL = oldTokenURL }()
+
+			if got := CookieToToken("session-cookie"); got != wantToken {
+				t.Fatalf("CookieToToken() = %q, want %q", got, wantToken)
+			}
+		})
+	}
+}

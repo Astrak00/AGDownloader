@@ -82,6 +82,8 @@ func getToken(cookie string) (string, error) {
 	return decodedTokenStr, nil
 }
 
+// extractTokenFromError is the usual way of getting the token: Moodle redirects to
+// moodlemobile://token=..., which http.Client rejects, leaving the token in the error message
 func extractTokenFromError(err error) (string, bool) {
 	// Aplpy a regex to get the token: r"token=([^&]+)$"
 	// Decode the token from base64
@@ -111,7 +113,9 @@ func extractTokenFromError(err error) (string, bool) {
 	}
 
 	decodedTokenList := strings.Split(string(decodedToken), ":::")
-	if len(decodedTokenList) != 2 {
+	// Moodle sends "siteid:::token", plus a third ":::privatetoken" field when the token is new
+	// or the user has just logged in
+	if len(decodedTokenList) < 2 {
 		fmt.Println("\":::\" not found in the token")
 		return "", true
 	}

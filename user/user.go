@@ -30,7 +30,7 @@ func GetUserInfo(token string) (types.UserInfo, error) {
 	}
 
 	if strings.Contains(string(body), "invalidtoken") {
-		return types.UserInfo{}, fmt.Errorf("invalid token")
+		return types.UserInfo{}, types.ErrInvalidToken
 	}
 
 	var userInfo types.UserInfo

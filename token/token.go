@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/Astrak00/AGDownloader/cookies"
 	"github.com/Astrak00/AGDownloader/types"
@@ -12,8 +13,8 @@ import (
 
 // ObtainToken gets the token from the saved file from a previous execution or asks the user for it
 // and saves it to a file.
-// Returns the token.
-func ObtainToken() string {
+// Returns the token and whether it comes from the saved file, in which case it may have expired.
+func ObtainToken() (string, bool) {
 
 	// Check if the token is stored in a local file to prevent unecessary request
 	if _, err := os.Stat(types.TokenDir); err == nil {
@@ -22,9 +23,17 @@ func ObtainToken() string {
 			log.Fatalf("Error reading file%v: %v\n", types.TokenDir, err)
 		}
 		//fmt.Println("Token token loaded from", types.TokenDir)
-		return string(data)
+		if token := strings.TrimSpace(string(data)); token != "" {
+			return token, true
+		}
 	}
 
+	return RequestToken(), false
+}
+
+// RequestToken asks the user to log in and saves the new token, replacing the saved one if there was any.
+// Returns an empty string if the token could not be obtained.
+func RequestToken() string {
 	// get token from cookie using web popup
 	fmt.Println("Opening browser to obtain cookie...")
 	cookie := webui.AskForCookieWeb()

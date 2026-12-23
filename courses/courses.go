@@ -29,11 +29,14 @@ func GetCourses(token string, userID string, language int) (types.Courses, error
 		userID,
 	)
 
-	jsonData := types.GetJson(url)
+	jsonData, err := types.GetJson(url)
+	if err != nil {
+		return nil, err
+	}
 
 	// Parse the json
 	var userParsed types.WebUser
-	err := json.Unmarshal(jsonData, &userParsed)
+	err = json.Unmarshal(jsonData, &userParsed)
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +67,14 @@ func GetCoursesByTimeline(token string, language int) (types.Courses, error) {
 		token,
 	)
 
-	jsonData := types.GetJson(url)
+	jsonData, err := types.GetJson(url)
+	if err != nil {
+		return nil, err
+	}
 
 	// Parse the json
 	var timelineParsed types.TimelineCourses
-	err := json.Unmarshal(jsonData, &timelineParsed)
+	err = json.Unmarshal(jsonData, &timelineParsed)
 	if err != nil {
 		return nil, err
 	}

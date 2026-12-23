@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -19,6 +20,8 @@ import (
 	"github.com/fatih/color"
 )
 
+const maxUserInfoRetries = 3
+
 func main() {
 	// Set up global signal handling
 	go func() {
@@ -36,8 +39,12 @@ func main() {
 	color.Cyan("Program created by Astrak00 to download files from Aula Global at UC3M\n")
 
 	// In case the user has not provided a token though the cli, we try to obtain it from a file or ask the user for it
+	isSavedToken := false
 	if arguments.UserToken == "" {
-		arguments.UserToken = token.ObtainToken()
+		arguments.UserToken, isSavedToken = token.ObtainToken()
+		if arguments.UserToken == "" {
+			log.Fatalln("Could not obtain the token from the cookie")
+		}
 	}
 
 	// If there are missing arguments, we prompt the user for them
@@ -45,17 +52,8 @@ func main() {
 		arguments = prog_args.PromptMissingArgs(arguments)
 	}
 
-	// Create a map like build map[string]struct{} sets of normalized extensions) and then do O(1) lookups per file to check if the extension is in the include or exclude list. This is more efficient than iterating over the slices for each file.
-	// Create a map for included extensions
-	includeMap := make(types.FileIncludeExcludeMap)
-	for _, ext := range arguments.IncludedExtensions {
-		includeMap[ext] = struct{}{}
-	}
-	// Create a map for excluded extensions
-	excludeMap := make(types.FileIncludeExcludeMap)
-	for _, ext := range arguments.ExcludedExtensions {
-		excludeMap[ext] = struct{}{}
-	}
+	includeMap := files.NewExtensionSet(arguments.IncludedExtensions)
+	excludeMap := files.NewExtensionSet(arguments.ExcludedExtensions)
 
 	// Initialize error logger
 	errLogger, err := errorlog.New(arguments.DirPath)
@@ -78,25 +76,14 @@ func main() {
 	}
 
 	// Obtain the courses the user is enrolled in
-	var courses types.Courses
-	if arguments.Timeline {
-		// Use timeline API to get all courses (current, past, and future if available)
-		courses, err = c.GetCoursesByTimeline(arguments.UserToken, arguments.Language)
-	} else {
-		// Obtain the user information by logging in with the token
-		user, err := u.GetUserInfo(arguments.UserToken)
-		retriesCounter := 0
-		for err != nil && retriesCounter < 3 {
-			user, err = u.GetUserInfo(arguments.UserToken)
-			retriesCounter++
-			log.Default().Printf("Error getting user info: %v\nTrying again. Attempt %d/3", err, retriesCounter)
-			if retriesCounter == 3 {
-				log.Fatalf("Error getting user info after 3 attempts")
-			}
+	courses, err := fetchCourses(arguments)
+	if errors.Is(err, types.ErrInvalidToken) && isSavedToken {
+		color.Yellow("The saved token is no longer valid, a new one is needed\n")
+		arguments.UserToken = token.RequestToken()
+		if arguments.UserToken == "" {
+			log.Fatalln("Could not obtain a new token from the cookie")
 		}
-
-		// Use standard API with userID
-		courses, err = c.GetCourses(arguments.UserToken, user.UserID, arguments.Language)
+		courses, err = fetchCourses(arguments)
 	}
 	if err != nil {
 		log.Fatalf("Error getting courses: %v\n", err)
@@ -110,23 +97,37 @@ func main() {
 	}
 	// Create an interactive list so the user can select the courses to download
 
-	// Create a channel to store the files and another for the errors that may occur when listing all the resources to download
-	filesStoreChan := make(chan types.FileStore, len(courses)*100)
-	errChan := make(chan error, len(courses))
-
-	// List internally all the resources to downloaded and send them to the channel
-	files.ListAllResources(coursesList, arguments.UserToken, arguments.DirPath, &includeMap, &excludeMap, errChan, filesStoreChan, errLogger)
-
-	close(errChan)
-	close(filesStoreChan)
-
-	for err := range errChan {
-		if err != nil {
-			fmt.Println("Error:", err)
-		}
+	// List all the resources to download
+	filesToDownload, listErrors := files.ListAllResources(coursesList, arguments.UserToken, arguments.DirPath, includeMap, excludeMap, errLogger)
+	for _, err := range listErrors {
+		fmt.Println("Error:", err)
 	}
 
-	// Download all the files in the channel
-	download.DownloadFiles(filesStoreChan, arguments.MaxGoroutines, coursesList, errLogger)
+	// Download all the files
+	download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, coursesList, errLogger)
+}
 
+// fetchCourses obtains the courses of the user, using the API selected in the arguments
+func fetchCourses(arguments types.ProgramArgs) (types.Courses, error) {
+	if arguments.Timeline {
+		// Use timeline API to get all courses (current, past, and future if available)
+		return c.GetCoursesByTimeline(arguments.UserToken, arguments.Language)
+	}
+
+	// The standard API needs the userID
+	user, err := getUserInfoWithRetries(arguments.UserToken)
+	if err != nil {
+		return nil, err
+	}
+	return c.GetCourses(arguments.UserToken, user.UserID, arguments.Language)
+}
+
+// getUserInfoWithRetries retries temporary errors. A rejected token is not retried, as it will not become valid
+func getUserInfoWithRetries(userToken string) (types.UserInfo, error) {
+	user, err := u.GetUserInfo(userToken)
+	for attempt := 1; attempt <= maxUserInfoRetries && err != nil && !errors.Is(err, types.ErrInvalidToken); attempt++ {
+		log.Printf("Error getting user info: %v\nTrying again. Attempt %d/%d", err, attempt, maxUserInfoRetries)
+		user, err = u.GetUserInfo(userToken)
+	}
+	return user, err
 }

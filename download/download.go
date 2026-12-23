@@ -1,12 +1,14 @@
 package download
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -133,8 +135,8 @@ func repeat(char rune, count int) []rune {
 }
 
 // DownloadFiles orchestrates the file downloads and displays progress using Bubble Tea.
-func DownloadFiles(filesStoreChan <-chan types.FileStore, maxGoroutines int, courses []types.Course, errLogger *errorlog.ErrorLogger) {
-	totalFiles := len(filesStoreChan)
+func DownloadFiles(files []types.FileStore, maxGoroutines int, courses []types.Course, errLogger *errorlog.ErrorLogger) {
+	totalFiles := len(files)
 	if maxGoroutines == -1 {
 		maxGoroutines = totalFiles
 	}
@@ -157,7 +159,7 @@ func DownloadFiles(filesStoreChan <-chan types.FileStore, maxGoroutines int, cou
 		var wg sync.WaitGroup
 		semaphore := make(chan struct{}, maxGoroutines)
 
-		for fileStore := range filesStoreChan {
+		for _, fileStore := range files {
 			wg.Add(1)
 			go func(fileStore types.FileStore) {
 				defer wg.Done()
@@ -208,6 +210,23 @@ func downloadFileWithRetry(fileStore types.FileStore, attemptNum int) error {
 	return err
 }
 
+// checkMoodleError detects the errors that Moodle sends as JSON with status 200 instead of the file.
+// Returns a reader with the whole body, as a JSON response can also be a legitimate course file
+func checkMoodleError(resp *http.Response) (io.Reader, error) {
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		return resp.Body, nil
+	}
+	// Moodle errors are small, there is no need to parse bigger files
+	start, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return nil, err
+	}
+	if err := types.MoodleError(start); err != nil {
+		return nil, err
+	}
+	return io.MultiReader(bytes.NewReader(start), resp.Body), nil
+}
+
 func downloadFile(fileStore types.FileStore) error {
 	resp, err := http.Get(fileStore.FileURL)
 	if err != nil {
@@ -222,6 +241,11 @@ func downloadFile(fileStore types.FileStore) error {
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("error downloading the file: unexpected HTTP status %d", resp.StatusCode)
+	}
+
+	body, err := checkMoodleError(resp)
+	if err != nil {
+		return fmt.Errorf("error downloading the file: %w", err)
 	}
 
 	dir := filepath.Dir(fileStore.Dir)
@@ -240,7 +264,7 @@ func downloadFile(fileStore types.FileStore) error {
 		}
 	}(out)
 
-	_, err = io.Copy(out, resp.Body)
+	_, err = io.Copy(out, body)
 	if err != nil {
 		return fmt.Errorf("error copying the file: %v", err)
 	}

@@ -134,7 +134,7 @@ You can also specify the `--fast` flag that sets the number of processes to the 
 
 #### The application stopped working and it shows an error when trying to obtain the user's credentials
 
-Your token may be expired. Delete the `aulaglobal-token` file and generate a new one.
+Your token may be expired. If it was saved in the `aulaglobal-token` file, the program will ask you to log in again and replace it. If you used the `--token` flag, provide a new token.
 
 ## Building from source
 

@@ -1,6 +1,7 @@
 package download
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,5 +58,42 @@ func TestDownloadFileRejectsNonSuccessStatus(t *testing.T) {
 	}
 	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
 		t.Fatalf("expected failed download not to create target file, stat err: %v", statErr)
+	}
+}
+
+func TestDownloadFileHandlesJSONResponses(t *testing.T) {
+	largeJSON := `{"data":"` + strings.Repeat("a", 100*1024) + `"}`
+	tests := map[string]struct {
+		body    string
+		wantErr error
+	}{
+		"moodle error":     {`{"error":"bad token","errorcode":"invalidtoken"}`, types.ErrInvalidToken},
+		"small json file":  {`{"exercise":1}`, nil},
+		"larger json file": {largeJSON, nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+
+			target := filepath.Join(t.TempDir(), "file.json")
+			err := downloadFile(types.FileStore{FileName: "file.json", FileURL: server.URL, Dir: target})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			got, readErr := os.ReadFile(target)
+			if tt.wantErr != nil {
+				if !os.IsNotExist(readErr) {
+					t.Fatal("expected the error not to be saved as a file")
+				}
+				return
+			}
+			if string(got) != tt.body {
+				t.Fatalf("downloaded %d bytes, want %d", len(got), len(tt.body))
+			}
+		})
 	}
 }

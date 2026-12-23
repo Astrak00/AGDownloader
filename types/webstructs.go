@@ -1,10 +1,16 @@
 package types
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
-	"log"
 	"net/http"
+	"net/url"
 )
+
+// ErrInvalidToken is returned when AulaGlobal rejects the token (wrong or expired)
+var ErrInvalidToken = errors.New("invalid or expired token")
 
 type WebCourse []struct {
 	Hiddenbynumsections int `json:"hiddenbynumsections"`
@@ -121,18 +127,43 @@ type TimelineCourses struct {
 	} `json:"courses"`
 }
 
-func GetJson(URL string) []byte {
-	// Get the json from the URL
+// GetJson returns the body of a webservice response, or an error if the request failed or
+// Moodle answered with an exception
+func GetJson(URL string) ([]byte, error) {
 	resp, err := http.Get(URL)
 	if err != nil {
-		log.Fatal(err)
+		// url.Error includes the whole URL, token included, so only keep the cause
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("error contacting AulaGlobal: %w", err)
 	}
 	defer resp.Body.Close()
 
-	// Read the json
 	jsonData, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Fatal(err)
+		return nil, fmt.Errorf("error reading AulaGlobal response: %w", err)
 	}
-	return jsonData
+	if err := MoodleError(jsonData); err != nil {
+		return nil, err
+	}
+	return jsonData, nil
+}
+
+// MoodleError returns the error described by a Moodle response, or nil if it isn't one.
+// Moodle reports errors as a JSON object with an errorcode, using HTTP status 200
+func MoodleError(body []byte) error {
+	var parsed struct {
+		Errorcode string `json:"errorcode"`
+		Message   string `json:"message"` // used by the webservices
+		Error     string `json:"error"`   // used by the file downloads
+	}
+	if json.Unmarshal(body, &parsed) != nil || parsed.Errorcode == "" {
+		return nil
+	}
+	if parsed.Errorcode == "invalidtoken" {
+		return ErrInvalidToken
+	}
+	return fmt.Errorf("AulaGlobal error %s: %s%s", parsed.Errorcode, parsed.Message, parsed.Error)
 }
