@@ -34,6 +34,7 @@ type model struct {
 	focused   int
 	err       error
 	cancelled bool
+	done      bool // the values have been confirmed
 }
 
 // Validator functions to ensure valid input
@@ -111,6 +112,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.Type {
 		case tea.KeyEnter:
 			if m.focused == len(m.inputs)-1 {
+				m.done = true
 				return m, tea.Quit
 			}
 			m.nextInput()
@@ -142,6 +144,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) View() string {
+	if m.done || m.cancelled {
+		// Remove the form from the terminal once it is no longer needed
+		return ""
+	}
+
 	return fmt.Sprintf(`Input the save directory and number of cores to use (-1 means all cores):
 
  %s   %s

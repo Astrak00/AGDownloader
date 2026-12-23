@@ -32,6 +32,7 @@ type model struct {
 	currentFile    string
 	errs           []string
 	cancelled      bool
+	done           bool // all the downloads have finished
 	errorLogger    *errorlog.ErrorLogger
 }
 
@@ -66,6 +67,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case doneMsg:
+		m.done = true
+		return m, tea.Quit
+
 	case tea.KeyMsg:
 		if msg.String() == "q" || msg.String() == "esc" || msg.String() == "ctrl+c" {
 			m.cancelled = true
@@ -98,7 +103,8 @@ func (m model) View() string {
 		Foreground(lipgloss.Color("#FFFFFF")).
 		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d\n", bar, m.completedFiles, m.totalFiles))
 
-	if m.currentFile != "" {
+	finished := m.done || m.cancelled
+	if m.currentFile != "" && !finished {
 		view += lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#FF8C00")).
 			Render(fmt.Sprintf("\nCurrent file: %s\n", m.currentFile))
@@ -111,13 +117,18 @@ func (m model) View() string {
 			view += fmt.Sprintf("- %s\n", e)
 		}
 	}
-	view += "\nPress 'q' to quit.\n"
+	if !finished {
+		view += "\nPress 'q' to quit.\n"
+	}
 	return view
 }
 
 type progressMsg struct {
 	fileName string
 }
+
+// doneMsg is sent when there are no more files to download
+type doneMsg struct{}
 
 type errorMsg struct {
 	fileName string
@@ -180,7 +191,7 @@ func DownloadFiles(files []types.FileStore, maxGoroutines int, courses []types.C
 		wg.Wait()
 
 		// Quit the program after all downloads are complete
-		p.Send(tea.Quit())
+		p.Send(doneMsg{})
 	}()
 
 	finalModel, err := p.Run()

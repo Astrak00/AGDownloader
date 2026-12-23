@@ -97,3 +97,19 @@ func TestDownloadFileHandlesJSONResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestViewHidesProgressDetailsWhenFinished(t *testing.T) {
+	m := model{totalFiles: 1, completedFiles: 1, currentFile: "slides.pdf", errs: []string{"failed.pdf"}}
+	if view := m.View(); !strings.Contains(view, "slides.pdf") || !strings.Contains(view, "to quit") {
+		t.Fatalf("expected current file and quit hint while downloading, got %q", view)
+	}
+
+	updated, _ := m.Update(doneMsg{})
+	view := updated.View()
+	if strings.Contains(view, "slides.pdf") || strings.Contains(view, "to quit") {
+		t.Fatalf("expected no current file nor quit hint when finished, got %q", view)
+	}
+	if !strings.Contains(view, "failed.pdf") {
+		t.Fatalf("expected errors to stay visible when finished, got %q", view)
+	}
+}

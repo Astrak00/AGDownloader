@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	c "github.com/Astrak00/AGDownloader/courses"
@@ -52,6 +53,12 @@ func main() {
 		arguments = prog_args.PromptMissingArgs(arguments)
 	}
 
+	savePath, err := filepath.Abs(arguments.DirPath)
+	if err != nil {
+		savePath = arguments.DirPath
+	}
+	color.Green("Saving files to: %s\n", savePath)
+
 	includeMap := files.NewExtensionSet(arguments.IncludedExtensions)
 	excludeMap := files.NewExtensionSet(arguments.ExcludedExtensions)
 
@@ -72,7 +79,6 @@ func main() {
 				errLogger.Close()
 			}
 		}()
-		color.Green("Error logging initialized: %s\n", errLogger.GetLogFilePath())
 	}
 
 	// Obtain the courses the user is enrolled in
