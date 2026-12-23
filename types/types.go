@@ -24,6 +24,7 @@ type ProgramArgs struct {
 	IncludedExtensions []string
 	ExcludedExtensions []string
 	Force              bool
+	CounterMB          bool // Show the progress by the amount of data instead of by the number of files
 }
 
 // Check if all the arguments are assigned

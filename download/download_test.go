@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -278,6 +279,68 @@ func TestRemainingTime(t *testing.T) {
 	for _, got := range []string{remainingTime(time.Second, 25, 100), remainingTime(10*time.Second, 0, 100), remainingTime(10*time.Second, 100, 100)} {
 		if got != "" {
 			t.Errorf("remaining time = %q, want none", got)
+		}
+	}
+}
+
+func TestSmallFilesDoNotWaitForTheBigOnes(t *testing.T) {
+	const count = 10
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/big" {
+			<-r.Context().Done() // The big files never finish
+		}
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	files := make([]types.FileStore, 2*count)
+	for i := range files {
+		path := "/big"
+		if i >= count {
+			path = "/small"
+		}
+		files[i] = types.FileStore{FileURL: server.URL + path, Dir: filepath.Join(dir, fmt.Sprint(i))}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	results := make(chan tea.Msg, len(files))
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		downloadAll(ctx, files, smallFilesShare, &atomic.Int64{}, func(msg tea.Msg) { results <- msg })
+	}()
+	for i := range count {
+		select {
+		case msg := <-results:
+			if _, ok := msg.(progressMsg); !ok {
+				t.Errorf("result = %v, want a completed file", msg)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d small files were completed", i)
+		}
+	}
+	cancel()
+	<-finished
+}
+
+func TestProgressCounter(t *testing.T) {
+	m := model{downloadedBytes: &atomic.Int64{}, totalFiles: 4, completedFiles: 1, totalBytes: 5_000_000_000}
+	m.downloadedBytes.Store(4_000_000_000)
+	if view := m.View(); !strings.Contains(view, "25.0%") || !strings.Contains(view, "Completed: 1/4") || strings.Contains(view, "GB") {
+		t.Errorf("expected the progress by files, got %q", view)
+	}
+	m.counterMB = true
+	if view := m.View(); !strings.Contains(view, "80.0%") || !strings.Contains(view, "4.00 of 5.00 GB") {
+		t.Errorf("expected the progress by data, got %q", view)
+	}
+}
+
+func TestFormatData(t *testing.T) {
+	for _, tt := range []struct {
+		downloaded, total int64
+		want              string
+	}{{46_600_000, 5_641_200_000, "0.05 of 5.64 GB"}, {46_600_000, 178_000_000, "46.6 of 178.0 MB"}, {46_600_000, 0, "46.6 MB"}} {
+		if got := formatData(tt.downloaded, tt.total); got != tt.want {
+			t.Errorf("formatData(%d, %d) = %q, want %q", tt.downloaded, tt.total, got, tt.want)
 		}
 	}
 }

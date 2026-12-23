@@ -51,6 +51,7 @@ func ParseCLIArgs() types.ProgramArgs {
 	include := pflag.StringSlice("include", []string{}, "Only download files with these extensions (e.g., pdf,pptx). Separate the extensions with commas")
 	exclude := pflag.StringSlice("exclude", []string{}, "Do not download files with these extensions (e.g., mkv,mp4). Separate the extensions with commas")
 	force := pflag.Bool("force", false, "Download again the files that are already in the directory")
+	counterMB := pflag.Bool("counterMB", false, "Show the progress by the amount of data, in MB or GB, instead of by the number of files")
 	var courses []string
 	pflag.StringSliceVar(&courses, "courses", []string{}, "Ids or names of the courses to be downloaded, enclosed in \", separated by spaces. \n\"all\" downloads all courses")
 
@@ -91,6 +92,7 @@ func ParseCLIArgs() types.ProgramArgs {
 		IncludedExtensions: *include,
 		ExcludedExtensions: *exclude,
 		Force:              *force,
+		CounterMB:          *counterMB,
 	}
 }
 

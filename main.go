@@ -124,7 +124,7 @@ func run() int {
 	}
 
 	// Download all the files
-	failedFiles := download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, arguments.Force, errLogger)
+	failedFiles := download.DownloadFiles(filesToDownload, arguments.MaxGoroutines, arguments.Force, arguments.CounterMB, errLogger)
 	if failedFiles > 0 || len(listErrors) > 0 {
 		return 1
 	}

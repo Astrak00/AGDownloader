@@ -32,6 +32,8 @@ const (
 	minTimeToEstimate = 3 * time.Second
 	maxShownErrors    = 5
 	bytesPerMB        = 1e6
+	bytesPerGB        = 1e9
+	smallFilesShare   = 4       // One of each of these workers starts with the smallest files
 	partialSuffix     = ".part" // Extension of the files that are being downloaded
 )
 
@@ -54,6 +56,7 @@ type model struct {
 	cancelled       bool
 	done            bool // all the downloads have finished
 	errorLogger     *errorlog.ErrorLogger
+	counterMB       bool
 }
 
 func (m model) Init() tea.Cmd {
@@ -114,7 +117,7 @@ func (m model) progress() float64 {
 	if m.completedFiles == m.totalFiles {
 		return 1
 	}
-	if m.totalBytes == 0 {
+	if !m.counterMB || m.totalBytes == 0 {
 		return float64(m.completedFiles) / float64(m.totalFiles)
 	}
 	// The sizes given by AulaGlobal may not be exact, so don't show 100% until all the files are completed
@@ -134,19 +137,24 @@ func (m model) View() string {
 
 	bar := fmt.Sprintf("%s%s %.1f%%", filledBar, emptyBar, m.progress()*100)
 
-	downloadedMB := float64(m.downloadedBytes.Load()) / bytesPerMB
+	downloaded := m.downloadedBytes.Load()
 	elapsed := time.Since(m.startTime)
-	speed := downloadedMB / max(elapsed.Seconds(), 0.001)
+	speed := float64(downloaded) / bytesPerMB / max(elapsed.Seconds(), 0.001)
 	finished := m.done || m.cancelled
 	timeLeft := ""
 	if !finished {
-		timeLeft = remainingTime(elapsed, m.downloadedBytes.Load(), m.totalBytes)
+		timeLeft = remainingTime(elapsed, downloaded, m.totalBytes)
+	}
+
+	data := ""
+	if m.counterMB {
+		data = formatData(downloaded, m.totalBytes) + ", "
 	}
 
 	view := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#FFFFFF")).
-		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d (%.1f MB, %.1f MB/s%s)\n",
-			bar, m.completedFiles, m.totalFiles, downloadedMB, speed, timeLeft))
+		Render(fmt.Sprintf("Downloading files...\n%s\nCompleted: %d/%d (%s%.1f MB/s%s)\n",
+			bar, m.completedFiles, m.totalFiles, data, speed, timeLeft))
 
 	if m.currentFile != "" && !finished {
 		view += lipgloss.NewStyle().
@@ -170,6 +178,19 @@ func (m model) View() string {
 		view += "\nPress 'q' to quit.\n"
 	}
 	return view
+}
+
+// formatData returns the downloaded data and the total, in MB or GB depending on the size. The total is omitted if AulaGlobal does not know the sizes
+func formatData(downloaded int64, total int64) string {
+	unit, bytesPerUnit, decimals := "MB", bytesPerMB, 1
+	if max(downloaded, total) >= bytesPerGB {
+		unit, bytesPerUnit, decimals = "GB", bytesPerGB, 2
+	}
+	text := fmt.Sprintf("%.*f", decimals, float64(downloaded)/bytesPerUnit)
+	if total > 0 {
+		text += fmt.Sprintf(" of %.*f", decimals, float64(total)/bytesPerUnit)
+	}
+	return text + " " + unit
 }
 
 // remainingTime estimates the time left from the average speed. It is empty until there is enough data to estimate it
@@ -198,7 +219,7 @@ type errorMsg struct {
 // DownloadFiles orchestrates the file downloads and displays progress using Bubble Tea.
 // The files that are already in the directory are skipped, unless force is set.
 // Returns the number of files that could not be downloaded
-func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLogger *errorlog.ErrorLogger) int {
+func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, counterMB bool, errLogger *errorlog.ErrorLogger) int {
 	if len(files) == 0 {
 		color.Red("No files to download\n")
 		return 0
@@ -216,7 +237,8 @@ func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLo
 		}
 	}
 
-	// Start with the biggest files, so the last ones to finish are not a few big ones using a single connection each
+	// Start with the biggest files, so the last ones to finish are not a few big ones using a single connection each.
+	// Some of the workers start with the smallest ones, or no file would be completed for a long time
 	slices.SortStableFunc(pending, func(a, b types.FileStore) int { return cmp.Compare(b.Size, a.Size) })
 
 	m := model{
@@ -224,6 +246,7 @@ func DownloadFiles(files []types.FileStore, maxGoroutines int, force bool, errLo
 		downloadedBytes: &atomic.Int64{},
 		startTime:       time.Now(),
 		errorLogger:     errLogger,
+		counterMB:       counterMB,
 	}
 	for _, file := range pending {
 		m.totalBytes += file.Size
@@ -271,15 +294,36 @@ func numWorkers(requested int, files int) int {
 	return min(requested, files)
 }
 
-// downloadAll downloads the files using the given number of workers, sending the result of each one
+// downloadAll downloads the files using the given number of workers, sending the result of each one.
+// Most of the workers take the first files, and the others the last ones
 func downloadAll(ctx context.Context, files []types.FileStore, workers int, downloadedBytes *atomic.Int64, send func(tea.Msg)) {
-	queue := make(chan types.FileStore)
+	var mu sync.Mutex
+	next := func(fromEnd bool) (file types.FileStore, ok bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(files) == 0 || ctx.Err() != nil {
+			return file, false
+		}
+		if fromEnd {
+			last := len(files) - 1
+			file, files = files[last], files[:last]
+		} else {
+			file, files = files[0], files[1:]
+		}
+		return file, true
+	}
+
 	var wg sync.WaitGroup
-	for range workers {
+	for worker := range workers {
+		fromEnd := worker < workers/smallFilesShare
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for file := range queue {
+			for {
+				file, ok := next(fromEnd)
+				if !ok {
+					return
+				}
 				err := downloadFileWithRetry(ctx, file, downloadedBytes)
 				if ctx.Err() != nil {
 					return
@@ -292,16 +336,7 @@ func downloadAll(ctx context.Context, files []types.FileStore, workers int, down
 			}
 		}()
 	}
-
-	defer wg.Wait()
-	defer close(queue)
-	for _, file := range files {
-		select {
-		case queue <- file:
-		case <-ctx.Done():
-			return
-		}
-	}
+	wg.Wait()
 }
 
 // pendingFiles returns the files that are not in the directory, or have changed in AulaGlobal

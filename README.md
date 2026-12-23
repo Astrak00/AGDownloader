@@ -75,6 +75,7 @@ You can see a full list of parameters through the use of the `--help` flag:
 ./AGDownloader --help
 
 Usage of ./AGDownloader:
+      --counterMB         Show the progress by the amount of data, in MB or GB, instead of by the number of files
       --courses strings   Ids or names of the courses to be downloaded, enclosed in ", separated by spaces.
                           "all" downloads all courses
       --dir string        Directory where you want to save the files
@@ -141,6 +142,10 @@ You can specify how many files are downloaded at the same time by using the `--p
 ```
 
 You can also specify the `--fast` flag to use the maximum of 50 simultaneous downloads. It may consume more resources.
+
+#### Progress
+
+The progress is the number of completed files. You can use the `--counterMB` flag to show it by the amount of downloaded data instead, in MB or GB depending on the size.
 
 #### Updating the files
 
